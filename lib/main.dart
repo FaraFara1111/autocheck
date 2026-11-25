@@ -1,0 +1,289 @@
+import 'package:flutter/material.dart';
+
+void main() {
+  runApp(const AutoCheckApp());
+}
+
+class AutoCheckApp extends StatelessWidget {
+  const AutoCheckApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      debugShowCheckedModeBanner: false,
+      title: 'AutoCheck',
+      theme: ThemeData(
+        brightness: Brightness.dark,
+        scaffoldBackgroundColor: const Color(0xFF101522),
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: Colors.blue,
+          brightness: Brightness.dark,
+        ),
+      ),
+      home: const HomeScreen(),
+    );
+  }
+}
+
+class HomeScreen extends StatefulWidget {
+  const HomeScreen({super.key});
+
+  @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> {
+  final TextEditingController _plateController =
+      TextEditingController();
+
+  final TextEditingController _vinController =
+      TextEditingController();
+
+  @override
+  void dispose() {
+    _plateController.dispose();
+    _vinController.dispose();
+    super.dispose();
+  }
+
+  void _checkCar() {
+  final plate = _plateController.text.trim();
+  final vin = _vinController.text.trim();
+
+  if (plate.isEmpty && vin.isEmpty) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Введите госномер или VIN автомобиля'),
+      ),
+    );
+    return;
+  }
+
+  Navigator.push(
+    context,
+    MaterialPageRoute(
+      builder: (context) => ReportScreen(
+        plate: plate,
+        vin: vin,
+      ),
+    ),
+  );
+}
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text(
+          'AutoCheck',
+          style: TextStyle(fontWeight: FontWeight.bold),
+        ),
+        centerTitle: true,
+      ),
+      body: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const SizedBox(height: 35),
+            const Icon(
+              Icons.directions_car,
+              size: 85,
+              color: Colors.blue,
+            ),
+            const SizedBox(height: 20),
+            const Text(
+              'Проверка автомобиля',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 25,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            const SizedBox(height: 12),
+            const Text(
+              'Узнай всю историю автомобиля перед покупкой',
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 35),
+            TextField(
+              controller: _plateController,
+              decoration: const InputDecoration(
+                labelText: 'Государственный номер',
+                hintText: 'А123АА777',
+                prefixIcon: Icon(Icons.directions_car),
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 18),
+            TextField(
+              controller: _vinController,
+              decoration: const InputDecoration(
+                labelText: 'VIN автомобиля',
+                hintText: 'Введите VIN',
+                prefixIcon: Icon(Icons.numbers),
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 25),
+            SizedBox(
+              height: 55,
+              child: ElevatedButton(
+                onPressed: _checkCar,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: Colors.blue,
+                  foregroundColor: Colors.white,
+                ),
+                child: const Text(
+                  'Проверить автомобиль',
+                  style: TextStyle(fontSize: 17),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class ReportScreen extends StatelessWidget {
+  final String plate;
+  final String vin;
+
+  const ReportScreen({
+    super.key,
+    required this.plate,
+    required this.vin,
+  });
+
+  Widget reportItem(String title, String status) {
+    return Card(
+      child: ListTile(
+        leading: const Icon(
+          Icons.info_outline,
+          color: Colors.blue,
+        ),
+        title: Text(title),
+        subtitle: Text(status),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Отчёт AutoCheck'),
+      ),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          const Icon(
+            Icons.directions_car,
+            size: 65,
+            color: Colors.blue,
+          ),
+          const Text(
+            'Краткий отчёт',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 25,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          const SizedBox(height: 20),
+
+          Card(
+            child: ListTile(
+              title: const Text('Госномер'),
+              subtitle: Text(
+                plate.isEmpty ? 'Не указан' : plate,
+              ),
+            ),
+          ),
+
+          Card(
+            child: ListTile(
+              title: const Text('VIN'),
+              subtitle: Text(
+                vin.isEmpty ? 'Не указан' : vin,
+              ),
+            ),
+          ),
+
+          const SizedBox(height: 20),
+
+          const Text(
+            'Результаты проверки',
+            style: TextStyle(
+              fontSize: 20,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+
+          reportItem(
+            'История ДТП',
+            'Ожидает подключения источника',
+          ),
+          reportItem(
+            'Ограничения ГИБДД',
+            'Ожидает подключения источника',
+          ),
+          reportItem(
+            'Залог автомобиля',
+            'Ожидает подключения источника',
+          ),
+          reportItem(
+            'История пробега',
+            'Ожидает подключения источника',
+          ),
+
+          const SizedBox(height: 20),
+
+          Card(
+            color: Colors.blue.withValues(alpha: 0.15),
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                children: [
+                  const Icon(
+                    Icons.lock,
+                    size: 40,
+                    color: Colors.blue,
+                  ),
+                  const SizedBox(height: 10),
+                  const Text(
+                    'Полный отчёт AutoCheck',
+                    style: TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Подробная история автомобиля, '
+                    'регистрации, ДТП и другие сведения.',
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 15),
+                  const Text(
+                    '299 ₽',
+                    style: TextStyle(
+                      fontSize: 28,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  const Text(
+                    'Скоро доступно',
+                    style: TextStyle(color: Colors.blue),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
