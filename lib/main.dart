@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
 
 void main() {
   runApp(const AutoCheckApp());
@@ -47,8 +49,8 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   void _checkCar() {
-  final plate = _plateController.text.trim();
-  final vin = _vinController.text.trim();
+  final plate = _plateController.text.trim().toUpperCase();
+  final vin = _vinController.text.trim().toUpperCase();
 
   if (plate.isEmpty && vin.isEmpty) {
     ScaffoldMessenger.of(context).showSnackBar(
@@ -57,6 +59,26 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
     );
     return;
+  }
+
+  if (vin.isNotEmpty) {
+    if (vin.length != 17) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('VIN должен содержать 17 символов'),
+        ),
+      );
+      return;
+    }
+
+    if (RegExp(r'[^A-HJ-NPR-Z0-9]').hasMatch(vin)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('VIN содержит недопустимые символы'),
+        ),
+      );
+      return;
+    }
   }
 
   Navigator.push(
@@ -107,6 +129,22 @@ class _HomeScreenState extends State<HomeScreen> {
             const SizedBox(height: 35),
             TextField(
               controller: _plateController,
+              maxLength: 9,
+textCapitalization: TextCapitalization.characters,
+inputFormatters: [
+  TextInputFormatter.withFunction((oldValue, newValue) {
+    final text = newValue.text
+        .toUpperCase()
+        .replaceAll(RegExp(r'[^АВЕКМНОРСТУХ0-9]'), '');
+
+    return TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(
+        offset: text.length,
+      ),
+    );
+  }),
+],
               decoration: const InputDecoration(
                 labelText: 'Государственный номер',
                 hintText: 'А123АА777',
@@ -117,6 +155,22 @@ class _HomeScreenState extends State<HomeScreen> {
             const SizedBox(height: 18),
             TextField(
               controller: _vinController,
+              maxLength: 17,
+              textCapitalization: TextCapitalization.characters,
+              inputFormatters: [
+  TextInputFormatter.withFunction((oldValue, newValue) {
+    final text = newValue.text
+        .toUpperCase()
+        .replaceAll(RegExp(r'[^A-HJ-NPR-Z0-9]'), '');
+
+    return TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(
+        offset: text.length,
+      ),
+    );
+  }),
+],
               decoration: const InputDecoration(
                 labelText: 'VIN автомобиля',
                 hintText: 'Введите VIN',
@@ -157,17 +211,64 @@ class ReportScreen extends StatelessWidget {
   });
 
   Widget reportItem(String title, String status) {
-    return Card(
-      child: ListTile(
-        leading: const Icon(
+  return Card(
+    margin: const EdgeInsets.only(bottom: 10),
+    color: const Color(0xFF1B263B),
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(14),
+    ),
+    child: ListTile(
+      contentPadding: const EdgeInsets.symmetric(
+        horizontal: 16,
+        vertical: 8,
+      ),
+      leading: Container(
+        width: 42,
+        height: 42,
+        decoration: BoxDecoration(
+          color: Colors.blue.withValues(alpha: 0.15),
+          shape: BoxShape.circle,
+        ),
+        child: const Icon(
           Icons.info_outline,
           color: Colors.blue,
         ),
-        title: Text(title),
-        subtitle: Text(status),
       ),
-    );
-  }
+      title: Text(
+        title,
+        style: const TextStyle(
+          fontWeight: FontWeight.bold,
+        ),
+      ),
+      subtitle: Padding(
+        padding: const EdgeInsets.only(top: 6),
+        child: Row(
+          children: [
+            const Icon(
+              Icons.hourglass_empty,
+              size: 15,
+              color: Colors.orangeAccent,
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                status,
+                style: const TextStyle(
+                  color: Colors.orangeAccent,
+                  fontSize: 12,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+      trailing: const Icon(
+        Icons.chevron_right,
+        color: Colors.white54,
+      ),
+    ),
+  );
+}
 
   @override
   Widget build(BuildContext context) {
@@ -210,6 +311,40 @@ class ReportScreen extends StatelessWidget {
               ),
             ),
           ),
+          Card(
+  elevation: 3,
+  child: Padding(
+    padding: const EdgeInsets.all(16),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'Характеристики автомобиля',
+          style: TextStyle(
+            fontSize: 19,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        const Divider(height: 25),
+        const ListTile(
+          leading: Icon(Icons.directions_car),
+          title: Text('Марка'),
+          subtitle: Text('Пока не определена'),
+        ),
+        const ListTile(
+          leading: Icon(Icons.car_rental),
+          title: Text('Модель'),
+          subtitle: Text('Пока не определена'),
+        ),
+        const ListTile(
+          leading: Icon(Icons.calendar_today),
+          title: Text('Год выпуска'),
+          subtitle: Text('Пока не определён'),
+        ),
+      ],
+    ),
+  ),
+),
 
           const SizedBox(height: 20),
 
