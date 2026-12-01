@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
+import 'dart:convert';
+import 'package:http/http.dart' as http;
 import 'package:flutter/services.dart';
+import 'services/autocheck_api.dart';
 
 
 void main() {
@@ -47,8 +50,7 @@ class _HomeScreenState extends State<HomeScreen> {
     _vinController.dispose();
     super.dispose();
   }
-
-  void _checkCar() {
+  Future<void> _checkCar() async {
   final plate = _plateController.text.trim().toUpperCase();
   final vin = _vinController.text.trim().toUpperCase();
 
@@ -80,7 +82,30 @@ class _HomeScreenState extends State<HomeScreen> {
       return;
     }
   }
+try {
+  final result = await AutoCheckApi.checkCar(
+    vin: vin.isEmpty ? null : vin,
+    plate: plate.isEmpty ? null : plate,
+  );
 
+  if (!mounted) return;
+
+  ScaffoldMessenger.of(context).showSnackBar(
+    SnackBar(
+      content: Text(
+        'AutoCheck: ${result['status']}',
+      ),
+    ),
+  );
+} catch (e) {
+  if (!mounted) return;
+
+  ScaffoldMessenger.of(context).showSnackBar(
+    SnackBar(
+      content: Text('Ошибка подключения: $e'),
+    ),
+  );
+}
   Navigator.push(
     context,
     MaterialPageRoute(
