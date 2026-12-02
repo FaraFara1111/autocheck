@@ -37,6 +37,8 @@ dependencies:
   cupertino_icons: ^1.0.8
   http: ^1.6.0
   flutter_secure_storage: ^10.3.4
+  pdf: ^3.11.3
+  printing: ^5.15.1
 
 dev_dependencies:
   flutter_test:
