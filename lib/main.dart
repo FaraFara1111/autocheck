@@ -311,6 +311,17 @@ class ReportScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final report = result['report'] is Map
+        ? result['report'] as Map<String, dynamic>
+        : <String, dynamic>{};
+    final vehicle = report['vehicle'] is Map
+        ? report['vehicle'] as Map<String, dynamic>
+        : <String, dynamic>{};
+    final make = vehicle['make']?.toString();
+    final model = vehicle['model']?.toString();
+    final year = vehicle['year']?.toString();
+    final category = vehicle['category']?.toString();
+
     return Scaffold(
       appBar: AppBar(
         title: const Text('Отчёт AutoCheck'),
@@ -365,20 +376,26 @@ class ReportScreen extends StatelessWidget {
           ),
         ),
         const Divider(height: 25),
-        const ListTile(
-          leading: Icon(Icons.directions_car),
-          title: Text('Марка'),
-          subtitle: Text('Пока не определена'),
+        if (category != null && category.isNotEmpty)
+          ListTile(
+            leading: const Icon(Icons.category),
+            title: const Text('Тип кузова / категория'),
+            subtitle: Text(category),
+          ),
+        ListTile(
+          leading: const Icon(Icons.directions_car),
+          title: const Text('Марка'),
+          subtitle: Text(make == null || make.isEmpty ? 'Пока не определена' : make),
         ),
-        const ListTile(
-          leading: Icon(Icons.car_rental),
-          title: Text('Модель'),
-          subtitle: Text('Пока не определена'),
+        ListTile(
+          leading: const Icon(Icons.car_rental),
+          title: const Text('Модель'),
+          subtitle: Text(model == null || model.isEmpty ? 'Пока не определена' : model),
         ),
-        const ListTile(
-          leading: Icon(Icons.calendar_today),
-          title: Text('Год выпуска'),
-          subtitle: Text('Пока не определён'),
+        ListTile(
+          leading: const Icon(Icons.calendar_today),
+          title: const Text('Год выпуска'),
+          subtitle: Text(year == null || year.isEmpty ? 'Пока не определён' : year),
         ),
       ],
     ),
