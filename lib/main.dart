@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'services/autocheck_api.dart';
+import 'services/auth_api.dart';
 
 
 void main() {
@@ -23,7 +24,361 @@ class AutoCheckApp extends StatelessWidget {
           brightness: Brightness.dark,
         ),
       ),
-      home: const HomeScreen(),
+      home: const AuthGate(),
+    );
+  }
+}
+
+
+class AuthGate extends StatefulWidget {
+  const AuthGate({super.key});
+
+  @override
+  State<AuthGate> createState() => _AuthGateState();
+}
+
+class _AuthGateState extends State<AuthGate> {
+  bool _loading = true;
+  bool _signedIn = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _restoreSession();
+  }
+
+  Future<void> _restoreSession() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    final token = await AuthApi.readToken();
+    if (token == null || token.isEmpty) {
+      if (mounted) setState(() {
+        _signedIn = false;
+        _loading = false;
+      });
+      return;
+    }
+
+    try {
+      await AuthApi.me();
+      if (mounted) setState(() {
+        _signedIn = true;
+        _loading = false;
+      });
+    } catch (error) {
+      if (mounted) setState(() {
+        _signedIn = false;
+        _loading = false;
+        _error = error.toString();
+      });
+    }
+  }
+
+  void _onSignedIn() {
+    setState(() {
+      _signedIn = true;
+      _error = null;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) {
+      return const Scaffold(
+        body: Center(child: CircularProgressIndicator()),
+      );
+    }
+    if (_signedIn) return const HomeScreen();
+    return AuthScreen(
+      initialError: _error,
+      onAuthenticated: _onSignedIn,
+      onRetry: _restoreSession,
+    );
+  }
+}
+
+class AuthScreen extends StatefulWidget {
+  final VoidCallback onAuthenticated;
+  final VoidCallback onRetry;
+  final String? initialError;
+
+  const AuthScreen({
+    super.key,
+    required this.onAuthenticated,
+    required this.onRetry,
+    this.initialError,
+  });
+
+  @override
+  State<AuthScreen> createState() => _AuthScreenState();
+}
+
+class _AuthScreenState extends State<AuthScreen> {
+  final _emailController = TextEditingController();
+  final _passwordController = TextEditingController();
+  bool _isLogin = true;
+  bool _isBusy = false;
+  bool _hidePassword = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _error = widget.initialError;
+  }
+
+  @override
+  void dispose() {
+    _emailController.dispose();
+    _passwordController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_isBusy) return;
+    final email = _emailController.text.trim();
+    final password = _passwordController.text;
+
+    if (email.isEmpty || password.isEmpty) {
+      setState(() => _error = 'Заполните почту и пароль');
+      return;
+    }
+    if (!_isLogin && password.length < 10) {
+      setState(() => _error = 'Пароль должен содержать минимум 10 символов');
+      return;
+    }
+
+    setState(() {
+      _isBusy = true;
+      _error = null;
+    });
+
+    try {
+      if (_isLogin) {
+        await AuthApi.login(email: email, password: password);
+      } else {
+        await AuthApi.register(email: email, password: password);
+      }
+      if (mounted) widget.onAuthenticated();
+    } catch (error) {
+      if (mounted) setState(() => _error = error.toString());
+    } finally {
+      if (mounted) setState(() => _isBusy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Icon(Icons.directions_car, size: 76, color: Colors.blue),
+                  const SizedBox(height: 14),
+                  const Text(
+                    'AutoCheck',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 30, fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    _isLogin ? 'Войдите в свой аккаунт' : 'Создайте аккаунт',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: Colors.white70),
+                  ),
+                  const SizedBox(height: 30),
+                  TextField(
+                    controller: _emailController,
+                    keyboardType: TextInputType.emailAddress,
+                    autocorrect: false,
+                    decoration: const InputDecoration(
+                      labelText: 'Электронная почта',
+                      prefixIcon: Icon(Icons.email_outlined),
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  TextField(
+                    controller: _passwordController,
+                    obscureText: _hidePassword,
+                    decoration: InputDecoration(
+                      labelText: 'Пароль',
+                      prefixIcon: const Icon(Icons.lock_outline),
+                      border: const OutlineInputBorder(),
+                      suffixIcon: IconButton(
+                        onPressed: () => setState(() => _hidePassword = !_hidePassword),
+                        icon: Icon(_hidePassword ? Icons.visibility : Icons.visibility_off),
+                      ),
+                    ),
+                    onSubmitted: (_) => _submit(),
+                  ),
+                  if (!_isLogin) ...[
+                    const SizedBox(height: 8),
+                    const Text(
+                      'Не менее 10 символов',
+                      style: TextStyle(color: Colors.white60, fontSize: 12),
+                    ),
+                  ],
+                  if (_error != null) ...[
+                    const SizedBox(height: 14),
+                    Text(_error!, style: const TextStyle(color: Colors.redAccent)),
+                  ],
+                  const SizedBox(height: 22),
+                  SizedBox(
+                    height: 52,
+                    child: ElevatedButton(
+                      onPressed: _isBusy ? null : _submit,
+                      child: _isBusy
+                          ? const SizedBox(
+                              width: 22, height: 22,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : Text(_isLogin ? 'Войти' : 'Зарегистрироваться'),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: _isBusy
+                        ? null
+                        : () => setState(() {
+                              _isLogin = !_isLogin;
+                              _error = null;
+                            }),
+                    child: Text(
+                      _isLogin
+                          ? 'Ещё нет аккаунта? Зарегистрироваться'
+                          : 'Уже есть аккаунт? Войти',
+                    ),
+                  ),
+                  if (widget.initialError != null)
+                    TextButton(
+                      onPressed: widget.onRetry,
+                      child: const Text('Повторить подключение'),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class AccountScreen extends StatefulWidget {
+  const AccountScreen({super.key});
+
+  @override
+  State<AccountScreen> createState() => _AccountScreenState();
+}
+
+class _AccountScreenState extends State<AccountScreen> {
+  Map<String, dynamic>? _account;
+  String? _error;
+  bool _loading = true;
+  bool _loggingOut = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadAccount();
+  }
+
+  Future<void> _loadAccount() async {
+    try {
+      final data = await AuthApi.me();
+      if (mounted) setState(() {
+        _account = data;
+        _error = null;
+        _loading = false;
+      });
+    } catch (error) {
+      if (mounted) setState(() {
+        _error = error.toString();
+        _loading = false;
+      });
+    }
+  }
+
+  Future<void> _logout() async {
+    setState(() => _loggingOut = true);
+    try {
+      await AuthApi.logout();
+    } catch (_) {
+      // The local token is cleared even if the server is temporarily unavailable.
+    }
+    if (mounted) {
+      Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute(builder: (_) => const AuthGate()),
+        (route) => false,
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final balance = _account?['balance'] is Map
+        ? _account!['balance'] as Map
+        : <String, dynamic>{};
+    return Scaffold(
+      appBar: AppBar(title: const Text('Мой аккаунт')),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : _error != null
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(_error!, textAlign: TextAlign.center),
+                        const SizedBox(height: 12),
+                        ElevatedButton(onPressed: _loadAccount, child: const Text('Повторить')),
+                      ],
+                    ),
+                  ),
+                )
+              : ListView(
+                  padding: const EdgeInsets.all(20),
+                  children: [
+                    const Icon(Icons.account_circle, size: 72, color: Colors.blue),
+                    const SizedBox(height: 12),
+                    Text(
+                      _account?['email']?.toString() ?? '',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                    ),
+                    const SizedBox(height: 24),
+                    Card(
+                      child: ListTile(
+                        leading: const Icon(Icons.confirmation_number, color: Colors.blue),
+                        title: const Text('Доступно проверок'),
+                        subtitle: Text('Подарочные: ${balance['gift_checks'] ?? 0}  •  Купленные: ${balance['paid_checks'] ?? 0}'),
+                        trailing: Text(
+                          '${balance['total_checks'] ?? 0}',
+                          style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 24),
+                    SizedBox(
+                      height: 50,
+                      child: OutlinedButton.icon(
+                        onPressed: _loggingOut ? null : _logout,
+                        icon: const Icon(Icons.logout),
+                        label: Text(_loggingOut ? 'Выходим...' : 'Выйти из аккаунта'),
+                      ),
+                    ),
+                  ],
+                ),
     );
   }
 }
@@ -128,6 +483,18 @@ class _HomeScreenState extends State<HomeScreen> {
           style: TextStyle(fontWeight: FontWeight.bold),
         ),
         centerTitle: true,
+        actions: [
+          IconButton(
+            tooltip: 'Мой аккаунт',
+            icon: const Icon(Icons.account_circle_outlined),
+            onPressed: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const AccountScreen()),
+              );
+            },
+          ),
+        ],
       ),
       body: Padding(
         padding: const EdgeInsets.all(20),
