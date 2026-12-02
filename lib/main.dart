@@ -3,6 +3,9 @@ import 'package:flutter/services.dart';
 import 'services/autocheck_api.dart';
 import 'services/auth_api.dart';
 import 'screens/sale_contract_screen.dart';
+import 'screens/vehicle_history_screen.dart';
+import 'screens/inspection_checklist_screen.dart';
+import 'services/vehicle_store.dart';
 
 
 void main() {
@@ -448,6 +451,7 @@ class _HomeScreenState extends State<HomeScreen> {
         plate: plate.isEmpty ? null : plate,
       );
 
+      await VehicleStore.saveCheck(vin: vin, plate: plate, result: result);
       if (!mounted) return;
 
       await Navigator.push(
@@ -485,6 +489,16 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
         centerTitle: true,
         actions: [
+          IconButton(
+            tooltip: 'История и избранное',
+            icon: const Icon(Icons.history),
+            onPressed: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const VehicleHistoryScreen()),
+              );
+            },
+          ),
           IconButton(
             tooltip: 'Мой аккаунт',
             icon: const Icon(Icons.account_circle_outlined),
@@ -617,6 +631,68 @@ class ReportScreen extends StatelessWidget {
     required this.result,
   });
 
+  Widget _buildRiskSummary(Map<String, dynamic> report) {
+    final sections = report['sections'] is Map
+        ? report['sections'] as Map
+        : <dynamic, dynamic>{};
+    final relevant = ['accidents', 'restrictions', 'pledge', 'mileage'];
+    final connected = relevant
+        .map((key) => sections[key])
+        .where((section) => section is Map && section['status'] != 'not_connected')
+        .length;
+    final flagged = relevant
+        .map((key) => sections[key])
+        .where((section) => section is Map && section['status'] == 'found')
+        .length;
+
+    final String heading;
+    final String description;
+    final IconData icon;
+    final Color color;
+    if (connected == 0) {
+      heading = 'Оценка риска пока невозможна';
+      description = 'Основные источники истории ещё не подключены. Отсутствие данных не означает, что автомобиль юридически чист.';
+      icon = Icons.help_outline;
+      color = Colors.orangeAccent;
+    } else if (flagged > 0) {
+      heading = 'Есть записи, требующие внимания';
+      description = 'В одном или нескольких разделах найдены сведения. Изучите детали и проверьте документы перед покупкой.';
+      icon = Icons.warning_amber_rounded;
+      color = Colors.orangeAccent;
+    } else {
+      heading = 'По подключённым источникам совпадений не найдено';
+      description = 'Это не гарантия отсутствия проблем: часть источников может быть недоступна или не подключена.';
+      icon = Icons.info_outline;
+      color = Colors.lightBlueAccent;
+    }
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(icon, color: color, size: 30),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(heading, style: TextStyle(fontWeight: FontWeight.bold, color: color)),
+                  const SizedBox(height: 6),
+                  Text(description, style: const TextStyle(fontSize: 13)),
+                  const SizedBox(height: 6),
+                  Text('Проверено основных разделов: $connected из ${relevant.length}',
+                      style: const TextStyle(color: Colors.white60, fontSize: 12)),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget reportItem(String title, String status) {
   return Card(
     margin: const EdgeInsets.only(bottom: 10),
@@ -693,6 +769,26 @@ class ReportScreen extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Отчёт AutoCheck'),
+        actions: [
+          IconButton(
+            tooltip: 'Добавить / убрать из избранного',
+            icon: const Icon(Icons.star_border),
+            onPressed: () async {
+              final saved = await VehicleStore.toggleFavorite(
+                vin: vin,
+                plate: plate,
+                result: result,
+              );
+              if (context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text(saved
+                      ? 'Автомобиль добавлен в избранное'
+                      : 'Автомобиль удалён из избранного')),
+                );
+              }
+            },
+          ),
+        ],
       ),
       body: ListView(
         padding: const EdgeInsets.all(16),
@@ -790,6 +886,10 @@ class ReportScreen extends StatelessWidget {
             ),
           ),
 
+          const SizedBox(height: 12),
+
+          _buildRiskSummary(report),
+
           const SizedBox(height: 20),
 
           const Text(
@@ -815,6 +915,26 @@ class ReportScreen extends StatelessWidget {
           reportItem(
             'История пробега',
             'Ожидает подключения источника',
+          ),
+
+          const SizedBox(height: 12),
+
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.checklist, color: Colors.blue, size: 30),
+              title: const Text('Чек-лист осмотра автомобиля'),
+              subtitle: const Text('Проверяйте кузов, двигатель, документы и другие узлы перед покупкой.'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () {
+                final vehicleId = vin.isNotEmpty ? vin : plate;
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => InspectionChecklistScreen(vehicleId: vehicleId),
+                  ),
+                );
+              },
+            ),
           ),
 
           const SizedBox(height: 20),
