@@ -1,6 +1,4 @@
 import 'package:flutter/material.dart';
-import 'dart:convert';
-import 'package:http/http.dart' as http;
 import 'package:flutter/services.dart';
 import 'services/autocheck_api.dart';
 
@@ -43,6 +41,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   final TextEditingController _vinController =
       TextEditingController();
+  bool _isChecking = false;
 
   @override
   void dispose() {
@@ -51,71 +50,75 @@ class _HomeScreenState extends State<HomeScreen> {
     super.dispose();
   }
   Future<void> _checkCar() async {
-  final plate = _plateController.text.trim().toUpperCase();
-  final vin = _vinController.text.trim().toUpperCase();
+    if (_isChecking) return;
 
-  if (plate.isEmpty && vin.isEmpty) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Введите госномер или VIN автомобиля'),
-      ),
-    );
-    return;
-  }
+    final plate = _plateController.text.trim().toUpperCase();
+    final vin = _vinController.text.trim().toUpperCase();
 
-  if (vin.isNotEmpty) {
-    if (vin.length != 17) {
+    if (plate.isEmpty && vin.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('VIN должен содержать 17 символов'),
+          content: Text('Введите госномер или VIN автомобиля'),
         ),
       );
       return;
     }
 
-    if (RegExp(r'[^A-HJ-NPR-Z0-9]').hasMatch(vin)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('VIN содержит недопустимые символы'),
+    if (vin.isNotEmpty) {
+      if (vin.length != 17) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('VIN должен содержать 17 символов'),
+          ),
+        );
+        return;
+      }
+
+      if (RegExp(r'[^A-HJ-NPR-Z0-9]').hasMatch(vin)) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('VIN содержит недопустимые символы'),
+          ),
+        );
+        return;
+      }
+    }
+
+    setState(() => _isChecking = true);
+
+    try {
+      final result = await AutoCheckApi.checkCar(
+        vin: vin.isEmpty ? null : vin,
+        plate: plate.isEmpty ? null : plate,
+      );
+
+      if (!mounted) return;
+
+      await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (context) => ReportScreen(
+            plate: plate,
+            vin: vin,
+            result: result,
+          ),
         ),
       );
-      return;
+    } catch (e) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Не удалось выполнить проверку: $e'),
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _isChecking = false);
+      }
     }
   }
-try {
-  final result = await AutoCheckApi.checkCar(
-    vin: vin.isEmpty ? null : vin,
-    plate: plate.isEmpty ? null : plate,
-  );
 
-  if (!mounted) return;
-
-  ScaffoldMessenger.of(context).showSnackBar(
-    SnackBar(
-      content: Text(
-        'AutoCheck: ${result['status']}',
-      ),
-    ),
-  );
-} catch (e) {
-  if (!mounted) return;
-
-  ScaffoldMessenger.of(context).showSnackBar(
-    SnackBar(
-      content: Text('Ошибка подключения: $e'),
-    ),
-  );
-}
-  Navigator.push(
-    context,
-    MaterialPageRoute(
-      builder: (context) => ReportScreen(
-        plate: plate,
-        vin: vin,
-      ),
-    ),
-  );
-}
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -207,15 +210,24 @@ inputFormatters: [
             SizedBox(
               height: 55,
               child: ElevatedButton(
-                onPressed: _checkCar,
+                onPressed: _isChecking ? null : _checkCar,
                 style: ElevatedButton.styleFrom(
                   backgroundColor: Colors.blue,
                   foregroundColor: Colors.white,
                 ),
-                child: const Text(
-                  'Проверить автомобиль',
-                  style: TextStyle(fontSize: 17),
-                ),
+                child: _isChecking
+                    ? const SizedBox(
+                        width: 22,
+                        height: 22,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
+                    : const Text(
+                        'Проверить автомобиль',
+                        style: TextStyle(fontSize: 17),
+                      ),
               ),
             ),
           ],
@@ -228,11 +240,13 @@ inputFormatters: [
 class ReportScreen extends StatelessWidget {
   final String plate;
   final String vin;
+  final Map<String, dynamic> result;
 
   const ReportScreen({
     super.key,
     required this.plate,
     required this.vin,
+    required this.result,
   });
 
   Widget reportItem(String title, String status) {
@@ -370,6 +384,26 @@ class ReportScreen extends StatelessWidget {
     ),
   ),
 ),
+
+          Card(
+            color: Colors.blue.withValues(alpha: 0.12),
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Ответ сервера: ${result['status'] ?? 'получен'}',
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  if (result['message'] != null) ...[
+                    const SizedBox(height: 6),
+                    Text(result['message'].toString()),
+                  ],
+                ],
+              ),
+            ),
+          ),
 
           const SizedBox(height: 20),
 
