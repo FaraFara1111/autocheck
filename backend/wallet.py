@@ -243,3 +243,21 @@ def get_wallet_balance(*, account_id: str) -> dict[str, int]:
         "gift_checks": gifted,
         "total_checks": paid + gifted,
     }
+
+
+def get_wallet_ledger(*, account_id: str, limit: int = 50) -> list[dict[str, Any]]:
+    """Return recent balance changes for an authenticated account."""
+    safe_limit = max(1, min(int(limit), 100))
+    initialize_wallet_storage()
+    with _connect() as db:
+        rows = db.execute(
+            """
+            SELECT entry_type, amount, description, created_at
+            FROM wallet_ledger
+            WHERE account_id = ?
+            ORDER BY id DESC
+            LIMIT ?
+            """,
+            (account_id, safe_limit),
+        ).fetchall()
+    return [dict(row) for row in rows]
