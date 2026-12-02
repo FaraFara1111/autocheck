@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
@@ -36,17 +37,20 @@ class _SaleContractScreenState extends State<SaleContractScreen> {
     super.dispose();
   }
 
+  Future<Uint8List> _preparePdfBytes() async {
+    final regular = await PdfGoogleFonts.notoSansRegular();
+    final bold = await PdfGoogleFonts.notoSansBold();
+    return _buildPdf(regular, bold).save();
+  }
+
   Future<void> _printContract() async {
     if (_isPreparing) return;
     setState(() => _isPreparing = true);
 
     try {
-      final regular = await PdfGoogleFonts.notoSansRegular();
-      final bold = await PdfGoogleFonts.notoSansBold();
-      final pdf = _buildPdf(regular, bold);
-
+      final bytes = await _preparePdfBytes();
       await Printing.layoutPdf(
-        onLayout: (_) => pdf.save(),
+        onLayout: (_) async => bytes,
         name: 'AutoCheck_DKP.pdf',
         format: PdfPageFormat.a4,
       );
@@ -54,6 +58,27 @@ class _SaleContractScreenState extends State<SaleContractScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Не удалось подготовить документ: $error')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isPreparing = false);
+    }
+  }
+
+  Future<void> _shareContract() async {
+    if (_isPreparing) return;
+    setState(() => _isPreparing = true);
+
+    try {
+      final bytes = await _preparePdfBytes();
+      await Printing.sharePdf(
+        bytes: bytes,
+        filename: 'AutoCheck_DKP.pdf',
+      );
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Не удалось подготовить PDF для отправки: $error')),
         );
       }
     } finally {
@@ -309,6 +334,15 @@ class _SaleContractScreenState extends State<SaleContractScreen> {
                   ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
                   : const Icon(Icons.print),
               label: Text(_isPreparing ? 'Подготавливаем документ...' : 'Сформировать PDF и распечатать'),
+            ),
+          ),
+          const SizedBox(height: 10),
+          SizedBox(
+            height: 54,
+            child: OutlinedButton.icon(
+              onPressed: _isPreparing ? null : _shareContract,
+              icon: const Icon(Icons.share_outlined),
+              label: const Text('Сохранить или отправить PDF'),
             ),
           ),
         ],
