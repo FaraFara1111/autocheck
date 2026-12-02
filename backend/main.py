@@ -4,7 +4,11 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, field_validator, model_validator
 
-from report import build_empty_report
+try:
+    from .report import build_empty_report
+except ImportError:
+    # Also supports running Uvicorn from inside the backend folder.
+    from report import build_empty_report
 
 app = FastAPI(
     title="AutoCheck API",
