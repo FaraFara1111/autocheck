@@ -1,21 +1,26 @@
 import re
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, field_validator, model_validator
 
 try:
     from .report import build_empty_report
     from .vin_decoder import decode_vin_with_nhtsa
+    from .auth import login_account, register_account, resolve_session, revoke_session
+    from .wallet import get_wallet_balance, redeem_promo_code
 except ImportError:
     # Also supports running Uvicorn from inside the backend folder.
     from report import build_empty_report
     from vin_decoder import decode_vin_with_nhtsa
+    from auth import login_account, register_account, resolve_session, revoke_session
+    from wallet import get_wallet_balance, redeem_promo_code
 
 app = FastAPI(
     title="AutoCheck API",
     description="Система проверки автомобилей",
-    version="1.4.0",
+    version="1.5.0",
 )
 
 app.add_middleware(
@@ -26,12 +31,33 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+bearer_scheme = HTTPBearer(auto_error=False)
+
 # Russian registration plates use only these letters.
 PLATE_LETTERS = "АВЕКМНОРСТУХABEKMHOPCTYX"
 PLATE_PATTERN = re.compile(
     rf"[{PLATE_LETTERS}]\d{{3}}[{PLATE_LETTERS}]{{2}}\d{{2,3}}"
 )
 VIN_PATTERN = re.compile(r"[A-HJ-NPR-Z0-9]{17}")
+
+
+class AccountRequest(BaseModel):
+    email: str
+    password: str
+
+    @field_validator("email", mode="before")
+    @classmethod
+    def normalize_email(cls, value):
+        return str(value).strip().lower()
+
+    @field_validator("password", mode="before")
+    @classmethod
+    def keep_password_exact(cls, value):
+        return str(value)
+
+
+class PromoRequest(BaseModel):
+    code: str
 
 
 class CarRequest(BaseModel):
@@ -50,39 +76,88 @@ class CarRequest(BaseModel):
     def normalize_plate(cls, value):
         if value is None:
             return None
-        # Accept a plate typed with spaces or a hyphen, e.g. А123АА 777.
         return re.sub(r"[\s-]", "", value)
 
     @model_validator(mode="after")
     def check_car_data(self):
         if not self.vin and not self.plate:
             raise ValueError("Укажите VIN или госномер автомобиля")
-
         if self.vin and not VIN_PATTERN.fullmatch(self.vin):
-            raise ValueError(
-                "VIN должен содержать 17 символов и не содержать I, O или Q"
-            )
-
+            raise ValueError("VIN должен содержать 17 символов и не содержать I, O или Q")
         if self.plate and not PLATE_PATTERN.fullmatch(self.plate):
-            raise ValueError(
-                "Неверный формат госномера. Пример: А123АА777"
-            )
-
+            raise ValueError("Неверный формат госномера. Пример: А123АА777")
         return self
+
+
+def current_account(
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+):
+    if credentials is None or credentials.scheme.lower() != "bearer":
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Требуется войти в аккаунт",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    account = resolve_session(credentials.credentials)
+    if account is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Сессия истекла. Войдите снова",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return account
 
 
 @app.get("/")
 def home():
-    return {
-        "status": "online",
-        "project": "AutoCheck",
-        "api_version": app.version,
-    }
+    return {"status": "online", "project": "AutoCheck", "api_version": app.version}
 
 
 @app.get("/health")
 def health():
     return {"status": "healthy"}
+
+
+@app.post("/auth/register")
+def register(request: AccountRequest):
+    try:
+        return register_account(email=request.email, password=request.password)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+
+@app.post("/auth/login")
+def login(request: AccountRequest):
+    try:
+        return login_account(email=request.email, password=request.password)
+    except ValueError as error:
+        raise HTTPException(status_code=401, detail=str(error)) from error
+
+
+@app.get("/auth/me")
+def me(account=Depends(current_account)):
+    return {
+        "account_id": account["account_id"],
+        "email": account["email"],
+        "balance": get_wallet_balance(account_id=account["account_id"]),
+    }
+
+
+@app.post("/auth/logout")
+def logout(
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+    account=Depends(current_account),
+):
+    revoke_session(credentials.credentials)
+    return {"success": True, "message": "Вы вышли из аккаунта"}
+
+
+@app.post("/promo/redeem")
+def redeem_promo(request: PromoRequest, account=Depends(current_account)):
+    try:
+        return redeem_promo_code(account_id=account["account_id"], code=request.code)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
 
 
 @app.post("/check-car")
@@ -93,15 +168,11 @@ def check_car(car: CarRequest):
         if vin_result and vin_result.get("data")
         else None
     )
-
     return {
         "status": "partial",
         "vin": car.vin,
         "plate": car.plate,
-        "report": build_empty_report(
-            vehicle=vehicle,
-            vin_decode=vin_result,
-        ),
+        "report": build_empty_report(vehicle=vehicle, vin_decode=vin_result),
         "message": (
             vin_result["message"]
             if vin_result
