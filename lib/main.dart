@@ -6,6 +6,7 @@ import 'screens/sale_contract_screen.dart';
 import 'screens/vehicle_history_screen.dart';
 import 'screens/inspection_checklist_screen.dart';
 import 'services/vehicle_store.dart';
+import 'services/report_pdf.dart';
 
 
 void main() {
@@ -889,6 +890,24 @@ class ReportScreen extends StatelessWidget {
           const SizedBox(height: 12),
 
           _buildRiskSummary(report),
+
+          const SizedBox(height: 12),
+
+          OutlinedButton.icon(
+            onPressed: () async {
+              try {
+                await ReportPdfService.share(plate: plate, vin: vin, result: result);
+              } catch (error) {
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text('Не удалось сформировать PDF: $error')),
+                  );
+                }
+              }
+            },
+            icon: const Icon(Icons.picture_as_pdf),
+            label: const Text('Сохранить или отправить отчёт PDF'),
+          ),
 
           const SizedBox(height: 20),
 
