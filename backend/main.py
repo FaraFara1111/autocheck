@@ -6,9 +6,11 @@ from pydantic import BaseModel, field_validator, model_validator
 
 try:
     from .report import build_empty_report
+    from .vin_decoder import decode_vin_with_nhtsa
 except ImportError:
     # Also supports running Uvicorn from inside the backend folder.
     from report import build_empty_report
+    from vin_decoder import decode_vin_with_nhtsa
 
 app = FastAPI(
     title="AutoCheck API",
@@ -85,13 +87,24 @@ def health():
 
 @app.post("/check-car")
 def check_car(car: CarRequest):
+    vin_result = decode_vin_with_nhtsa(car.vin) if car.vin else None
+    vehicle = (
+        vin_result.get("data")
+        if vin_result and vin_result.get("data")
+        else None
+    )
+
     return {
         "status": "partial",
         "vin": car.vin,
         "plate": car.plate,
-        "report": build_empty_report(),
+        "report": build_empty_report(
+            vehicle=vehicle,
+            vin_decode=vin_result,
+        ),
         "message": (
-            "Запрос принят. Структура отчёта подготовлена, "
-            "но внешние источники данных пока не подключены."
+            vin_result["message"]
+            if vin_result
+            else "Госномер принят. Источники проверки по госномеру пока не подключены."
         ),
     }
