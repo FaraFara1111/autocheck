@@ -1,30 +1,58 @@
+import 'dart:async';
 import 'dart:convert';
+
 import 'package:http/http.dart' as http;
 
 class AutoCheckApi {
-  static const String baseUrl = 'http://127.0.0.1:8000';
+  // Android Emulator reaches the computer through 10.0.2.2.
+  // For a physical phone, pass the computer's LAN address with
+  // --dart-define=API_BASE_URL=http://192.168.x.x:8000
+  static const String baseUrl = String.fromEnvironment(
+    'API_BASE_URL',
+    defaultValue: 'http://10.0.2.2:8000',
+  );
 
   static Future<Map<String, dynamic>> checkCar({
     String? vin,
     String? plate,
   }) async {
-    final response = await http.post(
-      Uri.parse('$baseUrl/check-car'),
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: jsonEncode({
-        'vin': vin,
-        'plate': plate,
-      }),
-    );
+    final uri = Uri.parse('$baseUrl/check-car');
 
-    if (response.statusCode == 200) {
-      return jsonDecode(response.body) as Map<String, dynamic>;
+    try {
+      final response = await http
+          .post(
+            uri,
+            headers: const {'Content-Type': 'application/json'},
+            body: jsonEncode({
+              'vin': vin,
+              'plate': plate,
+            }),
+          )
+          .timeout(const Duration(seconds: 20));
+
+      final dynamic decoded = jsonDecode(response.body);
+
+      if (response.statusCode == 200) {
+        if (decoded is Map<String, dynamic>) {
+          return decoded;
+        }
+        throw const FormatException('Сервер вернул данные в неизвестном формате');
+      }
+
+      if (decoded is Map<String, dynamic>) {
+        final detail = decoded['detail'];
+        throw Exception(
+          detail?.toString() ?? 'Ошибка сервера: ${response.statusCode}',
+        );
+      }
+
+      throw Exception('Ошибка сервера: ${response.statusCode}');
+    } on TimeoutException {
+      throw Exception('Сервер не ответил за 20 секунд');
+    } on FormatException {
+      throw Exception('Сервер вернул некорректный ответ');
+    } on http.ClientException {
+      throw Exception('Не удалось подключиться к серверу. Проверьте адрес и доступность сервера');
     }
-
-    throw Exception(
-      'Ошибка сервера: ${response.statusCode}',
-    );
   }
 }
