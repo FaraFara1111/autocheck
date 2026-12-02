@@ -63,6 +63,27 @@ class AuthApi {
     }
   }
 
+
+  static Future<Map<String, dynamic>> redeemPromo(String code) async {
+    final token = await readToken();
+    if (token == null || token.isEmpty) {
+      throw const AuthException('Войдите в аккаунт');
+    }
+    return _send('POST', '/promo/redeem',
+        token: token, body: {'code': code});
+  }
+
+  static Future<List<Map<String, dynamic>>> walletHistory() async {
+    final token = await readToken();
+    if (token == null || token.isEmpty) {
+      throw const AuthException('Войдите в аккаунт');
+    }
+    final data = await _send('GET', '/wallet/history', token: token);
+    final items = data['items'];
+    if (items is! List) return [];
+    return items.whereType<Map>().map((item) => Map<String, dynamic>.from(item)).toList();
+  }
+
   static Future<void> logout() async {
     final token = await readToken();
     if (token == null) return;
