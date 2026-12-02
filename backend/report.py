@@ -22,25 +22,41 @@ def pending_section() -> dict[str, Any]:
     ).model_dump(mode="json")
 
 
-def build_empty_report() -> dict[str, Any]:
-    """Return a consistent report structure until data providers are connected."""
+def build_empty_report(
+    vehicle: dict[str, Any] | None = None,
+    vin_decode: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Build the stable report structure and include available VIN data."""
+    decoded_vehicle = vehicle or {
+        "make": None,
+        "model": None,
+        "year": None,
+        "category": None,
+    }
+
+    sections = {
+        "owners": pending_section(),
+        "accidents": pending_section(),
+        "restrictions": pending_section(),
+        "pledge": pending_section(),
+        "mileage": pending_section(),
+        "technical_inspections": pending_section(),
+        "insurance": pending_section(),
+        "taxi": pending_section(),
+        "ads": pending_section(),
+    }
+
+    if vin_decode is not None:
+        sections["vin_decode"] = ReportSection(
+            status=vin_decode["status"],
+            message=vin_decode["message"],
+            source=vin_decode.get("source"),
+            checked_at=datetime.now(timezone.utc),
+            data=vin_decode.get("data"),
+        ).model_dump(mode="json")
+
     return {
-        "vehicle": {
-            "make": None,
-            "model": None,
-            "year": None,
-            "category": None,
-        },
-        "sections": {
-            "owners": pending_section(),
-            "accidents": pending_section(),
-            "restrictions": pending_section(),
-            "pledge": pending_section(),
-            "mileage": pending_section(),
-            "technical_inspections": pending_section(),
-            "insurance": pending_section(),
-            "taxi": pending_section(),
-            "ads": pending_section(),
-        },
+        "vehicle": decoded_vehicle,
+        "sections": sections,
         "generated_at": datetime.now(timezone.utc).isoformat(),
     }
