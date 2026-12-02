@@ -789,6 +789,23 @@ class ReportScreen extends StatelessWidget {
     );
   }
 
+  String _sectionStatus(Map<String, dynamic> sections, String key) {
+    final section = sections[key];
+    if (section is! Map) return 'Данные отсутствуют';
+    switch (section['status']) {
+      case 'found':
+        return 'Есть сведения — требуется изучение';
+      case 'not_found':
+        return 'Совпадений не найдено в источнике';
+      case 'error':
+        return 'Не удалось получить сведения';
+      case 'not_connected':
+        return 'Источник пока не подключён';
+      default:
+        return section['message']?.toString() ?? 'Статус неизвестен';
+    }
+  }
+
   Widget reportItem(String title, String status) {
   return Card(
     margin: const EdgeInsets.only(bottom: 10),
@@ -856,6 +873,9 @@ class ReportScreen extends StatelessWidget {
         : <String, dynamic>{};
     final vehicle = report['vehicle'] is Map
         ? report['vehicle'] as Map<String, dynamic>
+        : <String, dynamic>{};
+    final sections = report['sections'] is Map
+        ? report['sections'] as Map<String, dynamic>
         : <String, dynamic>{};
     final make = vehicle['make']?.toString();
     final model = vehicle['model']?.toString();
@@ -1016,19 +1036,19 @@ class ReportScreen extends StatelessWidget {
 
           reportItem(
             'История ДТП',
-            'Ожидает подключения источника',
+            _sectionStatus(sections, 'accidents'),
           ),
           reportItem(
             'Ограничения ГИБДД',
-            'Ожидает подключения источника',
+            _sectionStatus(sections, 'restrictions'),
           ),
           reportItem(
             'Залог автомобиля',
-            'Ожидает подключения источника',
+            _sectionStatus(sections, 'pledge'),
           ),
           reportItem(
             'История пробега',
-            'Ожидает подключения источника',
+            _sectionStatus(sections, 'mileage'),
           ),
 
           const SizedBox(height: 12),
