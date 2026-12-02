@@ -134,6 +134,14 @@ class _VehicleHistoryScreenState extends State<VehicleHistoryScreen>
                 color: Colors.blue),
             title: Text(_title(item)),
             subtitle: Text(_subtitle(item)),
+            onTap: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => SavedVehicleReportScreen(item: item),
+                ),
+              );
+            },
             trailing: isFavoriteList
                 ? IconButton(
                     tooltip: 'Убрать из избранного',
@@ -147,6 +155,87 @@ class _VehicleHistoryScreenState extends State<VehicleHistoryScreen>
           ),
         );
       },
+    );
+  }
+}
+
+
+class SavedVehicleReportScreen extends StatelessWidget {
+  final Map<String, dynamic> item;
+  const SavedVehicleReportScreen({super.key, required this.item});
+
+  @override
+  Widget build(BuildContext context) {
+    final result = item['result'] is Map ? item['result'] as Map : {};
+    final report = result['report'] is Map ? result['report'] as Map : {};
+    final vehicle = report['vehicle'] is Map ? report['vehicle'] as Map : {};
+    final sections = report['sections'] is Map ? report['sections'] as Map : {};
+    final plate = item['plate']?.toString() ?? '';
+    final vin = item['vin']?.toString() ?? '';
+    final name = [vehicle['make'], vehicle['model']]
+        .where((value) => value != null && value.toString().trim().isNotEmpty)
+        .join(' ');
+
+    const labels = {
+      'owners': 'История владельцев',
+      'accidents': 'История ДТП',
+      'restrictions': 'Ограничения ГИБДД',
+      'pledge': 'Залог автомобиля',
+      'mileage': 'История пробега',
+      'technical_inspections': 'Техосмотры',
+      'insurance': 'ОСАГО',
+      'taxi': 'Использование в такси',
+      'ads': 'История объявлений',
+      'vin_decode': 'Расшифровка VIN',
+    };
+
+    String statusLabel(dynamic section) {
+      if (section is! Map) return 'Нет данных';
+      switch (section['status']) {
+        case 'found': return 'Есть сведения — проверьте детали';
+        case 'not_found': return 'Совпадений не найдено в источнике';
+        case 'error': return 'Ошибка получения данных';
+        case 'not_connected': return 'Источник не подключён';
+        default: return section['message']?.toString() ?? 'Нет данных';
+      }
+    }
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('Сохранённый отчёт')),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          const Icon(Icons.directions_car, size: 58, color: Colors.blue),
+          Text(name.isEmpty ? 'Автомобиль' : name,
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 12),
+          Card(
+            child: Column(
+              children: [
+                ListTile(title: const Text('Госномер'), subtitle: Text(plate.isEmpty ? 'Не указан' : plate)),
+                ListTile(title: const Text('VIN'), subtitle: Text(vin.isEmpty ? 'Не указан' : vin)),
+                ListTile(title: const Text('Год выпуска'), subtitle: Text(vehicle['year']?.toString() ?? 'Не определён')),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          const Text('Результаты проверки',
+              style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 8),
+          ...labels.entries.map((entry) => Card(
+            child: ListTile(
+              title: Text(entry.value),
+              subtitle: Text(statusLabel(sections[entry.key])),
+            ),
+          )),
+          const SizedBox(height: 8),
+          const Text(
+            'Это сохранённая копия результата на момент проверки. Чтобы получить актуальные сведения, выполните новую проверку.',
+            style: TextStyle(color: Colors.white60, fontSize: 12),
+          ),
+        ],
+      ),
     );
   }
 }
