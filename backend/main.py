@@ -9,13 +9,13 @@ try:
     from .report import build_empty_report
     from .vin_decoder import decode_vin_with_nhtsa
     from .auth import login_account, register_account, resolve_session, revoke_session
-    from .wallet import get_wallet_balance, redeem_promo_code
+    from .wallet import get_wallet_balance, get_wallet_ledger, redeem_promo_code
 except ImportError:
     # Also supports running Uvicorn from inside the backend folder.
     from report import build_empty_report
     from vin_decoder import decode_vin_with_nhtsa
     from auth import login_account, register_account, resolve_session, revoke_session
-    from wallet import get_wallet_balance, redeem_promo_code
+    from wallet import get_wallet_balance, get_wallet_ledger, redeem_promo_code
 
 app = FastAPI(
     title="AutoCheck API",
@@ -158,6 +158,11 @@ def redeem_promo(request: PromoRequest, account=Depends(current_account)):
         return redeem_promo_code(account_id=account["account_id"], code=request.code)
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
+
+
+@app.get("/wallet/history")
+def wallet_history(account=Depends(current_account)):
+    return {"items": get_wallet_ledger(account_id=account["account_id"])}
 
 
 @app.post("/check-car")
