@@ -1,3 +1,4 @@
+import os
 import re
 import time
 from collections import defaultdict, deque
@@ -26,12 +27,20 @@ app = FastAPI(
     version="1.5.0",
 )
 
+# For production set AUTOCHECK_ALLOWED_ORIGINS to a comma-separated
+# allowlist of trusted web origins. The wildcard default is for local development.
+_allowed_origins = [
+    origin.strip()
+    for origin in os.getenv("AUTOCHECK_ALLOWED_ORIGINS", "*").split(",")
+    if origin.strip()
+]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=_allowed_origins,
     allow_credentials=False,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST"],
+    allow_headers=["Authorization", "Content-Type"],
 )
 
 bearer_scheme = HTTPBearer(auto_error=False)
