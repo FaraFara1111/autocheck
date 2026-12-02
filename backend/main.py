@@ -1,6 +1,9 @@
 import re
+import time
+from collections import defaultdict, deque
 
-from fastapi import Depends, FastAPI, HTTPException, status
+
+from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, field_validator, model_validator
@@ -32,6 +35,27 @@ app.add_middleware(
 )
 
 bearer_scheme = HTTPBearer(auto_error=False)
+
+
+# Lightweight per-process throttling for development/single-worker deployments.
+# Use a shared rate-limit store (for example Redis) behind multiple workers in production.
+_RATE_LIMIT_BUCKETS: dict[str, deque[float]] = defaultdict(deque)
+
+
+def enforce_rate_limit(request: Request, *, action: str, limit: int, window_seconds: int) -> None:
+    client_host = request.client.host if request.client else "unknown"
+    key = f"{action}:{client_host}"
+    now = time.monotonic()
+    bucket = _RATE_LIMIT_BUCKETS[key]
+    while bucket and now - bucket[0] > window_seconds:
+        bucket.popleft()
+    if len(bucket) >= limit:
+        raise HTTPException(
+            status_code=429,
+            detail="Слишком много попыток. Попробуйте позже.",
+            headers={"Retry-After": str(window_seconds)},
+        )
+    bucket.append(now)
 
 # Russian registration plates use only these letters.
 PLATE_LETTERS = "АВЕКМНОРСТУХABEKMHOPCTYX"
@@ -119,7 +143,8 @@ def health():
 
 
 @app.post("/auth/register")
-def register(request: AccountRequest):
+def register(request: AccountRequest, http_request: Request):
+    enforce_rate_limit(http_request, action="register", limit=5, window_seconds=3600)
     try:
         return register_account(email=request.email, password=request.password)
     except ValueError as error:
@@ -127,7 +152,8 @@ def register(request: AccountRequest):
 
 
 @app.post("/auth/login")
-def login(request: AccountRequest):
+def login(request: AccountRequest, http_request: Request):
+    enforce_rate_limit(http_request, action="login", limit=8, window_seconds=900)
     try:
         return login_account(email=request.email, password=request.password)
     except ValueError as error:
@@ -153,7 +179,8 @@ def logout(
 
 
 @app.post("/promo/redeem")
-def redeem_promo(request: PromoRequest, account=Depends(current_account)):
+def redeem_promo(request: PromoRequest, http_request: Request, account=Depends(current_account)):
+    enforce_rate_limit(http_request, action="promo", limit=10, window_seconds=900)
     try:
         return redeem_promo_code(account_id=account["account_id"], code=request.code)
     except ValueError as error:
