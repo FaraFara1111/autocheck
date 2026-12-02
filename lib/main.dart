@@ -287,9 +287,13 @@ class AccountScreen extends StatefulWidget {
 
 class _AccountScreenState extends State<AccountScreen> {
   Map<String, dynamic>? _account;
+  List<Map<String, dynamic>> _ledger = [];
+  final _promoController = TextEditingController();
   String? _error;
+  String? _promoMessage;
   bool _loading = true;
   bool _loggingOut = false;
+  bool _redeemingPromo = false;
 
   @override
   void initState() {
@@ -297,11 +301,19 @@ class _AccountScreenState extends State<AccountScreen> {
     _loadAccount();
   }
 
+  @override
+  void dispose() {
+    _promoController.dispose();
+    super.dispose();
+  }
+
   Future<void> _loadAccount() async {
     try {
       final data = await AuthApi.me();
+      final ledger = await AuthApi.walletHistory();
       if (mounted) setState(() {
         _account = data;
+        _ledger = ledger;
         _error = null;
         _loading = false;
       });
@@ -310,6 +322,25 @@ class _AccountScreenState extends State<AccountScreen> {
         _error = error.toString();
         _loading = false;
       });
+    }
+  }
+
+  Future<void> _redeemPromo() async {
+    final code = _promoController.text.trim();
+    if (code.isEmpty || _redeemingPromo) return;
+    setState(() {
+      _redeemingPromo = true;
+      _promoMessage = null;
+    });
+    try {
+      await AuthApi.redeemPromo(code);
+      _promoController.clear();
+      await _loadAccount();
+      if (mounted) setState(() => _promoMessage = 'Промокод активирован. Проверки начислены.');
+    } catch (error) {
+      if (mounted) setState(() => _promoMessage = error.toString());
+    } finally {
+      if (mounted) setState(() => _redeemingPromo = false);
     }
   }
 
@@ -373,6 +404,70 @@ class _AccountScreenState extends State<AccountScreen> {
                         ),
                       ),
                     ),
+                    const SizedBox(height: 20),
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text('Активировать промокод',
+                                style: TextStyle(fontWeight: FontWeight.bold)),
+                            const SizedBox(height: 10),
+                            TextField(
+                              controller: _promoController,
+                              textCapitalization: TextCapitalization.characters,
+                              decoration: const InputDecoration(
+                                hintText: 'Например, FRIEND10',
+                                border: OutlineInputBorder(),
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            SizedBox(
+                              width: double.infinity,
+                              child: ElevatedButton(
+                                onPressed: _redeemingPromo ? null : _redeemPromo,
+                                child: Text(_redeemingPromo ? 'Проверяем...' : 'Активировать'),
+                              ),
+                            ),
+                            if (_promoMessage != null) ...[
+                              const SizedBox(height: 8),
+                              Text(_promoMessage!, style: const TextStyle(color: Colors.white70)),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 18),
+                    const Text('История операций',
+                        style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                    const SizedBox(height: 8),
+                    if (_ledger.isEmpty)
+                      const Card(
+                        child: ListTile(
+                          leading: Icon(Icons.receipt_long),
+                          title: Text('Операций пока нет'),
+                        ),
+                      )
+                    else
+                      ..._ledger.map((entry) {
+                        final amount = entry['amount'] is num ? (entry['amount'] as num).toInt() : 0;
+                        final date = DateTime.tryParse(entry['created_at']?.toString() ?? '');
+                        final dateText = date == null
+                            ? ''
+                            : '${date.day.toString().padLeft(2, '0')}.${date.month.toString().padLeft(2, '0')}.${date.year}';
+                        return Card(
+                          child: ListTile(
+                            leading: Icon(
+                              amount >= 0 ? Icons.add_circle_outline : Icons.remove_circle_outline,
+                              color: amount >= 0 ? Colors.greenAccent : Colors.orangeAccent,
+                            ),
+                            title: Text(entry['description']?.toString() ?? 'Операция'),
+                            subtitle: Text(dateText),
+                            trailing: Text(amount > 0 ? '+$amount' : '$amount'),
+                          ),
+                        );
+                      }),
                     const SizedBox(height: 24),
                     SizedBox(
                       height: 50,
