@@ -2,80 +2,92 @@ import re
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, field_validator, model_validator
+
+from report import build_empty_report
 
 app = FastAPI(
     title="AutoCheck API",
     description="Система проверки автомобилей",
-    version="1.3.0"
+    version="1.4.0",
 )
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=True,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-# Разрешённые буквы российских госномеров
+# Russian registration plates use only these letters.
 PLATE_LETTERS = "АВЕКМНОРСТУХABEKMHOPCTYX"
+PLATE_PATTERN = re.compile(
+    rf"[{PLATE_LETTERS}]\d{{3}}[{PLATE_LETTERS}]{{2}}\d{{2,3}}"
+)
+VIN_PATTERN = re.compile(r"[A-HJ-NPR-Z0-9]{17}")
+
 
 class CarRequest(BaseModel):
     vin: str | None = None
     plate: str | None = None
 
+    @field_validator("vin", "plate", mode="before")
+    @classmethod
+    def normalize_values(cls, value):
+        if value is None:
+            return None
+        return str(value).strip().upper()
+
+    @field_validator("plate")
+    @classmethod
+    def normalize_plate(cls, value):
+        if value is None:
+            return None
+        # Accept a plate typed with spaces or a hyphen, e.g. А123АА 777.
+        return re.sub(r"[\s-]", "", value)
+
     @model_validator(mode="after")
     def check_car_data(self):
-        if self.vin:
-            self.vin = self.vin.strip().upper()
-
-        if self.plate:
-            self.plate = self.plate.strip().upper()
-
         if not self.vin and not self.plate:
             raise ValueError("Укажите VIN или госномер автомобиля")
 
-        if self.vin and len(self.vin) != 17:
-            raise ValueError("VIN должен содержать 17 символов")
-
-        if self.plate:
-            pattern = (
-                rf"[{PLATE_LETTERS}]"
-                rf"\d{{3}}"
-                rf"[{PLATE_LETTERS}]{{2}}"
-                rf"\d{{2,3}}"
+        if self.vin and not VIN_PATTERN.fullmatch(self.vin):
+            raise ValueError(
+                "VIN должен содержать 17 символов и не содержать I, O или Q"
             )
 
-            if not re.fullmatch(pattern, self.plate):
-                raise ValueError(
-                    "Неверный формат госномера. "
-                    "Пример: А123АА777"
-                )
+        if self.plate and not PLATE_PATTERN.fullmatch(self.plate):
+            raise ValueError(
+                "Неверный формат госномера. Пример: А123АА777"
+            )
 
         return self
+
 
 @app.get("/")
 def home():
     return {
         "status": "online",
-        "project": "AutoCheck"
+        "project": "AutoCheck",
+        "api_version": app.version,
     }
+
+
+@app.get("/health")
+def health():
+    return {"status": "healthy"}
+
 
 @app.post("/check-car")
 def check_car(car: CarRequest):
     return {
-        "status": "success",
+        "status": "partial",
         "vin": car.vin,
         "plate": car.plate,
-        "report": {
-            "owners": None,
-            "accidents": None,
-            "mileage": None,
-            "technical_inspections": None,
-            "insurance": None,
-            "taxi": None,
-            "avito_ads": None
-        },
-        "message": "Источники данных пока не подключены"
+        "report": build_empty_report(),
+        "message": (
+            "Запрос принят. Структура отчёта подготовлена, "
+            "но внешние источники данных пока не подключены."
+        ),
     }
