@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'services/autocheck_api.dart';
 import 'services/auth_api.dart';
+import 'screens/sale_contract_screen.dart';
 
 
 void main() {
@@ -814,6 +815,49 @@ class ReportScreen extends StatelessWidget {
           reportItem(
             'История пробега',
             'Ожидает подключения источника',
+          ),
+
+          const SizedBox(height: 20),
+
+          Card(
+            color: Colors.blue.withValues(alpha: 0.10),
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Icon(Icons.description_outlined, size: 38, color: Colors.blue),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Покупаете этот автомобиль?',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 6),
+                  const Text(
+                    'Подготовьте договор купли-продажи. Данные автомобиля из отчёта уже будут заполнены.',
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 14),
+                  ElevatedButton.icon(
+                    icon: const Icon(Icons.picture_as_pdf),
+                    label: const Text('Составить договор купли-продажи'),
+                    onPressed: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => SaleContractScreen(
+                            vehicle: vehicle,
+                            plate: plate,
+                            vin: vin,
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ],
+              ),
+            ),
           ),
 
           const SizedBox(height: 20),
