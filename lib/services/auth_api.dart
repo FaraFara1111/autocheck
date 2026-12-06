@@ -43,6 +43,22 @@ class AuthApi {
     return data;
   }
 
+  static Future<Map<String, dynamic>> fullReport({
+    String? vin,
+    String? plate,
+  }) async {
+    final token = await readToken();
+    if (token == null || token.isEmpty) {
+      throw const AuthException('Войдите в аккаунт');
+    }
+    return _send(
+      'POST',
+      '/check-car/full',
+      token: token,
+      body: {'vin': vin, 'plate': plate},
+    );
+  }
+
   static Future<Map<String, dynamic>> me() async {
     final token = await readToken();
     if (token == null || token.isEmpty) {
