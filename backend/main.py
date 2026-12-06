@@ -29,7 +29,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, field_validator, model_validator
 
 try:
-    from .report import build_empty_report
+    from .report import build_empty_report, normalize_apipoint_report
     from .vin_decoder import decode_vin_with_nhtsa
     from .auth import login_account, register_account, resolve_session, revoke_session
     from .wallet import get_wallet_balance, get_wallet_ledger, redeem_promo_code
@@ -38,7 +38,7 @@ try:
     from .wallet_charges import consume_check
 except ImportError:
     # Also supports running Uvicorn from inside the backend folder.
-    from report import build_empty_report
+    from report import build_empty_report, normalize_apipoint_report
     from vin_decoder import decode_vin_with_nhtsa
     from auth import login_account, register_account, resolve_session, revoke_session
     from wallet import get_wallet_balance, get_wallet_ledger, redeem_promo_code
@@ -304,13 +304,19 @@ def check_car_full(car: CarRequest, account=Depends(current_account)):
     except ValueError as error:
         raise HTTPException(status_code=402, detail=str(error)) from error
 
+    normalized_report = normalize_apipoint_report(
+        report_data,
+        vin=provider_result.get("vin") or car.vin,
+        plate=provider_result.get("plate") or car.plate,
+    )
     return {
         "status": "full",
-        "vin": provider_result.get("vin"),
+        "vin": provider_result.get("vin") or car.vin,
         "plate": provider_result.get("plate") or car.plate,
         "provider": provider_result.get("provider"),
         "provider_price_rub": provider_result.get("price"),
-        "report": report_data,
+        "report": normalized_report,
+        "provider_raw": report_data,
         "wallet": charge["balance"],
-        "message": "Полный отчёт получен",
+        "message": "Полный отчёт получен. Неопознанные поля сохранены в исходных данных поставщика.",
     }
