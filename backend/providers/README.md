@@ -28,8 +28,10 @@ Never commit a real token or return it from health/status endpoints. The token s
 
 - `POST /check-car` remains the free partial check and does not call ApiPoint.
 - `POST /check-car/full` is a separate authenticated endpoint. It requires a bearer session and at least one wallet check before calling the provider.
-- The endpoint returns the provider's native report JSON. It debits one wallet check only after a non-empty report payload is returned; failed/empty responses are not charged.
-- The Flutter report screen is not yet wired to this endpoint, and the native ApiPoint JSON has not yet been mapped into AutoCheck's stable `vehicle/sections` schema. Do not expose the endpoint as a customer-facing purchase flow until that mapping and end-to-end tests are complete.
+- The endpoint returns a conservative AutoCheck `vehicle/sections` structure plus the original provider payload. Recognized section names are mapped; unknown data is preserved and is never labelled as a clean result.
+- The Flutter report screen now has a full-report action. It displays the normalized response and keeps the raw provider payload available from the API response.
+- One wallet check is debited only after a non-empty report payload is returned; failed/empty responses are not charged. Requests are rate-limited.
+- ApiPoint's public documentation shows the async task envelope, but not a complete finished-report example. The exact field mapping must be confirmed against a real sample response before treating every section as fully interpreted.
 
 ## Testing
 
