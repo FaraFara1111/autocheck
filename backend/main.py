@@ -14,12 +14,14 @@ try:
     from .vin_decoder import decode_vin_with_nhtsa
     from .auth import login_account, register_account, resolve_session, revoke_session
     from .wallet import get_wallet_balance, get_wallet_ledger, redeem_promo_code
+    from .providers import get_provider_status
 except ImportError:
     # Also supports running Uvicorn from inside the backend folder.
     from report import build_empty_report
     from vin_decoder import decode_vin_with_nhtsa
     from auth import login_account, register_account, resolve_session, revoke_session
     from wallet import get_wallet_balance, get_wallet_ledger, redeem_promo_code
+    from providers import get_provider_status
 
 app = FastAPI(
     title="AutoCheck API",
@@ -149,6 +151,12 @@ def home():
 @app.get("/health")
 def health():
     return {"status": "healthy"}
+
+
+@app.get("/integrations/status")
+def integrations_status():
+    """Expose provider readiness without leaking API credentials."""
+    return {"vehicle_data": get_provider_status()}
 
 
 @app.post("/auth/register")
