@@ -7,6 +7,7 @@ import 'screens/vehicle_history_screen.dart';
 import 'screens/inspection_checklist_screen.dart';
 import 'services/vehicle_store.dart';
 import 'services/report_pdf.dart';
+import 'widgets/full_report_action.dart';
 
 
 void main() {
@@ -1116,48 +1117,7 @@ class ReportScreen extends StatelessWidget {
 
           const SizedBox(height: 20),
 
-          Card(
-            color: Colors.blue.withValues(alpha: 0.15),
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                children: [
-                  const Icon(
-                    Icons.lock,
-                    size: 40,
-                    color: Colors.blue,
-                  ),
-                  const SizedBox(height: 10),
-                  const Text(
-                    'Полный отчёт AutoCheck',
-                    style: TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  const Text(
-                    'Подробная история автомобиля, '
-                    'регистрации, ДТП и другие сведения.',
-                    textAlign: TextAlign.center,
-                  ),
-                  const SizedBox(height: 15),
-                  const Text(
-                    '299 ₽',
-                    style: TextStyle(
-                      fontSize: 28,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  const Text(
-                    'Скоро доступно',
-                    style: TextStyle(color: Colors.blue),
-                  ),
-                ],
-              ),
-            ),
-          ),
+          FullReportAction(vin: vin, plate: plate),
         ],
       ),
     );

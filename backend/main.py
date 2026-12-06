@@ -1,27 +1,50 @@
 import os
 import re
 import time
+import uuid
+from pathlib import Path
 from collections import defaultdict, deque
 
 
+def _load_local_env() -> None:
+    """Load backend/.env for local development without overriding real env vars."""
+    env_file = Path(__file__).resolve().parent / ".env"
+    if not env_file.is_file():
+        return
+    for raw_line in env_file.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key = key.strip()
+        value = value.strip().strip('"').strip("'")
+        if key and key.replace("_", "").isalnum():
+            os.environ.setdefault(key, value)
+
+
+_load_local_env()
 from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, field_validator, model_validator
 
 try:
-    from .report import build_empty_report
+    from .report import build_empty_report, normalize_apipoint_report
     from .vin_decoder import decode_vin_with_nhtsa
     from .auth import login_account, register_account, resolve_session, revoke_session
     from .wallet import get_wallet_balance, get_wallet_ledger, redeem_promo_code
-    from .providers import get_provider_status
+    from .providers import get_provider, get_provider_status
+    from .providers.base import ProviderError, ProviderNotConfigured
+    from .wallet_charges import consume_check
 except ImportError:
     # Also supports running Uvicorn from inside the backend folder.
-    from report import build_empty_report
+    from report import build_empty_report, normalize_apipoint_report
     from vin_decoder import decode_vin_with_nhtsa
     from auth import login_account, register_account, resolve_session, revoke_session
     from wallet import get_wallet_balance, get_wallet_ledger, redeem_promo_code
-    from providers import get_provider_status
+    from providers import get_provider, get_provider_status
+    from providers.base import ProviderError, ProviderNotConfigured
+    from wallet_charges import consume_check
 
 app = FastAPI(
     title="AutoCheck API",
@@ -227,4 +250,78 @@ def check_car(car: CarRequest):
             if vin_result
             else "Госномер принят. Источники проверки по госномеру пока не подключены."
         ),
+    }
+
+@app.post("/check-car/full")
+def check_car_full(
+    car: CarRequest,
+    http_request: Request,
+    account=Depends(current_account),
+):
+    enforce_rate_limit(http_request, action="full_report", limit=3, window_seconds=300)
+    """Paid full report: call the provider only for an account with a check,
+    and debit exactly one check only after a non-empty provider report arrives.
+    """
+    balance = get_wallet_balance(account_id=account["account_id"])
+    if balance["total_checks"] < 1:
+        raise HTTPException(
+            status_code=402,
+            detail="Недостаточно проверок на балансе для полного отчёта",
+        )
+
+    try:
+        provider = get_provider()
+        if provider is None:
+            raise ProviderNotConfigured("Источник автомобильных данных не выбран")
+        provider_result = provider.get_report(vin=car.vin, plate=car.plate)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    except ProviderError as error:
+        raise HTTPException(status_code=502, detail=str(error)) from error
+    except Exception as error:
+        raise HTTPException(
+            status_code=502,
+            detail="Не удалось получить полный отчёт от поставщика данных",
+        ) from error
+
+    report_data = provider_result.get("report") if isinstance(provider_result, dict) else None
+    metadata_keys = {
+        "Task", "Msg", "StartRequest", "CompleteRequest", "Error", "RequestParams"
+    }
+    meaningful_report = (
+        {key: value for key, value in report_data.items() if key not in metadata_keys}
+        if isinstance(report_data, dict)
+        else {}
+    )
+    if not meaningful_report or not any(
+        value not in (None, "", [], {}) for value in meaningful_report.values()
+    ):
+        raise HTTPException(
+            status_code=502,
+            detail="Поставщик не вернул содержательные данные отчёта; проверка не списана",
+        )
+
+    try:
+        charge = consume_check(
+            account_id=account["account_id"],
+            idempotency_key=str(uuid.uuid4()),
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=402, detail=str(error)) from error
+
+    normalized_report = normalize_apipoint_report(
+        report_data,
+        vin=provider_result.get("vin") or car.vin,
+        plate=provider_result.get("plate") or car.plate,
+    )
+    return {
+        "status": "full",
+        "vin": provider_result.get("vin") or car.vin,
+        "plate": provider_result.get("plate") or car.plate,
+        "provider": provider_result.get("provider"),
+        "provider_price_rub": provider_result.get("price"),
+        "report": normalized_report,
+        "provider_raw": report_data,
+        "wallet": charge["balance"],
+        "message": "Полный отчёт получен. Неопознанные поля сохранены в исходных данных поставщика.",
     }

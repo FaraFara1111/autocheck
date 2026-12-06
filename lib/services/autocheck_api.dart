@@ -1,16 +1,23 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 class AutoCheckApi {
-  // Android Emulator reaches the computer through 10.0.2.2.
-  // For a physical phone, pass the computer's LAN address with
-  // --dart-define=API_BASE_URL=http://192.168.x.x:8000
-  static const String baseUrl = String.fromEnvironment(
-    'API_BASE_URL',
-    defaultValue: 'http://10.0.2.2:8000',
-  );
+  // Override with --dart-define=API_BASE_URL=... when needed.
+  // Android Emulator uses 10.0.2.2 to reach the host computer.
+  // Windows, macOS, Linux and web running on this computer use localhost.
+  // A physical phone needs the computer's LAN address via API_BASE_URL.
+  static String get baseUrl {
+    const configuredUrl = String.fromEnvironment('API_BASE_URL');
+    if (configuredUrl.isNotEmpty) return configuredUrl;
+
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      return 'http://10.0.2.2:8000';
+    }
+    return 'http://127.0.0.1:8000';
+  }
 
   static Future<Map<String, dynamic>> checkCar({
     String? vin,

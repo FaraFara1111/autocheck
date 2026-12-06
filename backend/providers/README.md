@@ -1,40 +1,38 @@
 # AutoCheck vehicle-data providers
 
-This package isolates external vehicle-history services from the FastAPI
-routes and from the Flutter client.
+This package isolates external vehicle-history services from FastAPI routes and the Flutter client.
 
-## Current state
+## ApiPoint integration
 
-- A common provider contract is defined in `base.py`.
-- Provider selection is centralized in `registry.py`.
-- An ApiPoint adapter scaffold is present in `apipoint.py`.
-- No external API request is sent yet. The ApiPoint endpoint, authentication
-  format, request body and response schema must be verified against the
-  supplier's official documentation before implementation.
+The adapter uses the official ApiPoint API contract:
+- `POST https://apipoint.ru/api/call` with `Authorization: Bearer <token>`.
+- A plate-only lookup first calls `number2vin` with `gosnomer` to resolve the VIN.
+- The full report uses `reportjson` in three stages: `create`, `check`, and `result`.
+- ApiPoint documents a 50 ₽ price for `reportjson`; verify the current account tariff before production use.
 
-## Configuration
+## Backend configuration
 
-Set these variables on the backend only:
+Set the following environment variable on the backend host (not in Flutter and not in source control):
 
 ```env
 AUTOCHECK_VEHICLE_PROVIDER=apipoint
-APIPOINT_API_KEY=your_server_side_key
-APIPOINT_REPORT_URL=the_verified_report_endpoint
+APIPOINT_API_KEY=replace_with_a_new_api_token
+APIPOINT_TIMEOUT_SECONDS=30
+APIPOINT_REPORT_MAX_WAIT_SECONDS=300
+APIPOINT_POLL_INTERVAL_SECONDS=10
 ```
 
-Do not put provider credentials in Flutter, commit them to Git, or return them
-from health/status endpoints.
+Never commit a real token or return it from health/status endpoints. The token shared in a chat should be revoked and replaced before production.
 
-## Next implementation step
+## Route integration
 
-After ApiPoint supplies its documentation, implement the HTTP request in
-`apipoint.py`, including timeouts, safe error handling and response parsing.
-Then normalize the supplier response into the stable structure produced by
-`backend/report.py`. Add mocked tests for successful reports, empty results,
-authentication failures, rate limits and upstream timeouts.
+- `POST /check-car` remains the free partial check and does not call ApiPoint.
+- `POST /check-car/full` is a separate authenticated endpoint. It requires a bearer session and at least one wallet check before calling the provider.
+- The endpoint returns a conservative AutoCheck `vehicle/sections` structure plus the original provider payload. Recognized section names are mapped; unknown data is preserved and is never labelled as a clean result.
+- The Flutter report screen now has a full-report action. It displays the normalized response and keeps the raw provider payload available from the API response.
+- One wallet check is debited only after a non-empty report payload is returned; failed/empty responses are not charged. Requests are rate-limited.
+- ApiPoint's public documentation shows the async task envelope, but not a complete finished-report example. The exact field mapping must be confirmed against a real sample response before treating every section as fully interpreted.
 
-## Fallback providers
+## Testing
 
-A second adapter can implement the same `VehicleReportProvider` contract.
-The report layer can then switch providers through configuration without
-changing the Flutter app or the report schema.
+The adapter should be exercised with mocked HTTP responses before a live request is made. Do not use a paid production call as a connectivity probe; use the ApiPoint balance endpoint or a low-cost method if account access needs to be verified.
