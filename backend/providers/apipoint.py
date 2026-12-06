@@ -82,7 +82,7 @@ class ApiPointProvider(VehicleReportProvider):
         data = self._call({"sources": "number2vin", "gosnomer": plate})
         source = data.get("result", {}).get("number2vin", {})
         resolved = source.get("result", {}).get("vin")
-        if source.get("error") or not isinstance(resolved, str) or not VIN_PATTERN.fullmatch(resolved):
+        if source.get("error") is not False or not isinstance(resolved, str) or not VIN_PATTERN.fullmatch(resolved):
             raise ProviderError("ApiPoint не смог определить VIN по госномеру")
         return resolved
 
@@ -108,13 +108,15 @@ class ApiPointProvider(VehicleReportProvider):
             task_state = self._source_result(checked).get("Task")
             if not isinstance(task_state, dict):
                 raise ProviderError("ApiPoint вернул некорректный статус задачи")
-            if task_state.get("Error") or task_state.get("Status") in (2, 3, 4, "Failed", "Error"):
+            if task_state.get("Error") or task_state.get("Status") in (2, 3, 4, "Failed", "Error", "failed", "error"):
                 raise ProviderError("ApiPoint не смог сформировать автомобильный отчёт")
             if task_state.get("Status") in (1, "1", "Completed", "completed"):
                 result = self._call({"sources": "reportjson", "mode": "result", "id": task_id})
                 report_data = self._source_result(result)
                 if report_data.get("Error"):
                     raise ProviderError("ApiPoint вернул ошибку при получении отчёта")
+                if isinstance(report_data.get("Task"), dict) and report_data["Task"].get("Status") != 1:
+                    raise ProviderError("ApiPoint ещё не завершил формирование отчёта")
                 return {
                     "provider": self.name,
                     "task_id": task_id,
