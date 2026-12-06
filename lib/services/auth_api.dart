@@ -135,13 +135,13 @@ class AuthApi {
 
       if (method == 'GET') {
         response = await http.get(uri, headers: headers)
-            .timeout(Duration(seconds: path == '/check-car/full' ? 360 : 20));
+            .timeout(const Duration(seconds: 20));
       } else {
         response = await http.post(
           uri,
           headers: headers,
           body: jsonEncode(body ?? <String, dynamic>{}),
-        ).timeout(const Duration(seconds: 20));
+        ).timeout(Duration(seconds: path == '/check-car/full' ? 360 : 20));
       }
 
       dynamic decoded;
