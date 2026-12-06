@@ -135,7 +135,7 @@ class AuthApi {
 
       if (method == 'GET') {
         response = await http.get(uri, headers: headers)
-            .timeout(const Duration(seconds: 20));
+            .timeout(Duration(seconds: path == '/check-car/full' ? 360 : 20));
       } else {
         response = await http.post(
           uri,
