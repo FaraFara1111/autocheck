@@ -24,9 +24,12 @@ APIPOINT_POLL_INTERVAL_SECONDS=10
 
 Never commit a real token or return it from health/status endpoints. The token shared in a chat should be revoked and replaced before production.
 
-## Important integration boundary
+## Route integration
 
-`ApiPointProvider.get_report()` returns the native ApiPoint JSON payload. The existing `/check-car` route remains the free partial check and does not invoke this paid provider. A dedicated authenticated full-report route must validate the provider result, persist the report, and only then debit the user’s AutoCheck wallet. Do not charge a user when the upstream request fails or the report is incomplete.
+- `POST /check-car` remains the free partial check and does not call ApiPoint.
+- `POST /check-car/full` is a separate authenticated endpoint. It requires a bearer session and at least one wallet check before calling the provider.
+- The endpoint returns the provider's native report JSON. It debits one wallet check only after a non-empty report payload is returned; failed/empty responses are not charged.
+- The Flutter report screen is not yet wired to this endpoint, and the native ApiPoint JSON has not yet been mapped into AutoCheck's stable `vehicle/sections` schema. Do not expose the endpoint as a customer-facing purchase flow until that mapping and end-to-end tests are complete.
 
 ## Testing
 
