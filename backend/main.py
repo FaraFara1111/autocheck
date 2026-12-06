@@ -253,7 +253,12 @@ def check_car(car: CarRequest):
     }
 
 @app.post("/check-car/full")
-def check_car_full(car: CarRequest, account=Depends(current_account)):
+def check_car_full(
+    car: CarRequest,
+    http_request: Request,
+    account=Depends(current_account),
+):
+    enforce_rate_limit(http_request, action="full_report", limit=3, window_seconds=300)
     """Paid full report: call the provider only for an account with a check,
     and debit exactly one check only after a non-empty provider report arrives.
     """
