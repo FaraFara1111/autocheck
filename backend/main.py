@@ -1,6 +1,7 @@
 import os
 import re
 import time
+import uuid
 from pathlib import Path
 from collections import defaultdict, deque
 
@@ -32,14 +33,18 @@ try:
     from .vin_decoder import decode_vin_with_nhtsa
     from .auth import login_account, register_account, resolve_session, revoke_session
     from .wallet import get_wallet_balance, get_wallet_ledger, redeem_promo_code
-    from .providers import get_provider_status
+    from .providers import get_provider, get_provider_status
+    from .providers.base import ProviderError, ProviderNotConfigured
+    from .wallet_charges import consume_check
 except ImportError:
     # Also supports running Uvicorn from inside the backend folder.
     from report import build_empty_report
     from vin_decoder import decode_vin_with_nhtsa
     from auth import login_account, register_account, resolve_session, revoke_session
     from wallet import get_wallet_balance, get_wallet_ledger, redeem_promo_code
-    from providers import get_provider_status
+    from providers import get_provider, get_provider_status
+    from providers.base import ProviderError, ProviderNotConfigured
+    from wallet_charges import consume_check
 
 app = FastAPI(
     title="AutoCheck API",
@@ -245,4 +250,57 @@ def check_car(car: CarRequest):
             if vin_result
             else "Госномер принят. Источники проверки по госномеру пока не подключены."
         ),
+    }
+
+@app.post("/check-car/full")
+def check_car_full(car: CarRequest, account=Depends(current_account)):
+    """Paid full report: call the provider only for an account with a check,
+    and debit exactly one check only after a non-empty provider report arrives.
+    """
+    balance = get_wallet_balance(account_id=account["account_id"])
+    if balance["total_checks"] < 1:
+        raise HTTPException(
+            status_code=402,
+            detail="Недостаточно проверок на балансе для полного отчёта",
+        )
+
+    try:
+        provider = get_provider()
+        if provider is None:
+            raise ProviderNotConfigured("Источник автомобильных данных не выбран")
+        provider_result = provider.get_report(vin=car.vin, plate=car.plate)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    except ProviderError as error:
+        raise HTTPException(status_code=502, detail=str(error)) from error
+    except Exception as error:
+        raise HTTPException(
+            status_code=502,
+            detail="Не удалось получить полный отчёт от поставщика данных",
+        ) from error
+
+    report_data = provider_result.get("report") if isinstance(provider_result, dict) else None
+    if not isinstance(report_data, dict) or not report_data:
+        raise HTTPException(
+            status_code=502,
+            detail="Поставщик не вернул содержимое полного отчёта; проверка не списана",
+        )
+
+    try:
+        charge = consume_check(
+            account_id=account["account_id"],
+            idempotency_key=str(uuid.uuid4()),
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=402, detail=str(error)) from error
+
+    return {
+        "status": "full",
+        "vin": provider_result.get("vin"),
+        "plate": provider_result.get("plate") or car.plate,
+        "provider": provider_result.get("provider"),
+        "provider_price_rub": provider_result.get("price"),
+        "report": report_data,
+        "wallet": charge["balance"],
+        "message": "Полный отчёт получен",
     }
