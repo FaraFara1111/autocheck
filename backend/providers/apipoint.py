@@ -33,8 +33,12 @@ class ApiPointProvider(VehicleReportProvider):
         return {
             "provider": self.name,
             "configured": configured,
-            "ready": configured,
-            "message": "ApiPoint настроен" if configured else "Не задан серверный параметр APIPOINT_API_KEY",
+            "ready": False,
+            "message": (
+                "Ключ ApiPoint задан; реальный запрос ещё не проверен"
+                if configured
+                else "Не задан серверный параметр APIPOINT_API_KEY"
+            ),
         }
 
     def _call(self, payload: dict[str, Any]) -> dict[str, Any]:
