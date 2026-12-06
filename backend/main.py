@@ -280,10 +280,20 @@ def check_car_full(car: CarRequest, account=Depends(current_account)):
         ) from error
 
     report_data = provider_result.get("report") if isinstance(provider_result, dict) else None
-    if not isinstance(report_data, dict) or not report_data:
+    metadata_keys = {
+        "Task", "Msg", "StartRequest", "CompleteRequest", "Error", "RequestParams"
+    }
+    meaningful_report = (
+        {key: value for key, value in report_data.items() if key not in metadata_keys}
+        if isinstance(report_data, dict)
+        else {}
+    )
+    if not meaningful_report or not any(
+        value not in (None, "", [], {}) for value in meaningful_report.values()
+    ):
         raise HTTPException(
             status_code=502,
-            detail="Поставщик не вернул содержимое полного отчёта; проверка не списана",
+            detail="Поставщик не вернул содержательные данные отчёта; проверка не списана",
         )
 
     try:
