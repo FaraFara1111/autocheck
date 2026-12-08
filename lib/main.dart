@@ -510,12 +510,12 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  final TextEditingController _plateController =
-      TextEditingController();
-
-  final TextEditingController _vinController =
-      TextEditingController();
+  final TextEditingController _plateController = TextEditingController();
+  final TextEditingController _vinController = TextEditingController();
+  int _selectedIndex = 0;
   bool _isChecking = false;
+
+  static const _pageTitles = ['AutoCheck', 'Мой гараж', 'История проверок', 'Профиль'];
 
   @override
   void dispose() {
@@ -523,210 +523,371 @@ class _HomeScreenState extends State<HomeScreen> {
     _vinController.dispose();
     super.dispose();
   }
+
   Future<void> _checkCar() async {
     if (_isChecking) return;
-
     final plate = _plateController.text.trim().toUpperCase();
     final vin = _vinController.text.trim().toUpperCase();
 
     if (plate.isEmpty && vin.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Введите госномер или VIN автомобиля'),
-        ),
+        const SnackBar(content: Text('Введите госномер или VIN автомобиля')),
+      );
+      return;
+    }
+    if (vin.isNotEmpty && vin.length != 17) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('VIN должен содержать 17 символов')),
+      );
+      return;
+    }
+    if (vin.isNotEmpty && RegExp(r'[^A-HJ-NPR-Z0-9]').hasMatch(vin)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('VIN содержит недопустимые символы')),
       );
       return;
     }
 
-    if (vin.isNotEmpty) {
-      if (vin.length != 17) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('VIN должен содержать 17 символов'),
-          ),
-        );
-        return;
-      }
-
-      if (RegExp(r'[^A-HJ-NPR-Z0-9]').hasMatch(vin)) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('VIN содержит недопустимые символы'),
-          ),
-        );
-        return;
-      }
-    }
-
     setState(() => _isChecking = true);
-
     try {
       final result = await AutoCheckApi.checkCar(
         vin: vin.isEmpty ? null : vin,
         plate: plate.isEmpty ? null : plate,
       );
-
       await VehicleStore.saveCheck(vin: vin, plate: plate, result: result);
       if (!mounted) return;
-
       await Navigator.push(
         context,
         MaterialPageRoute(
-          builder: (context) => ReportScreen(
-            plate: plate,
-            vin: vin,
-            result: result,
-          ),
+          builder: (_) => ReportScreen(plate: plate, vin: vin, result: result),
         ),
       );
     } catch (e) {
       if (!mounted) return;
-
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Не удалось выполнить проверку: $e'),
-        ),
+        SnackBar(content: Text('Не удалось выполнить проверку: $e')),
       );
     } finally {
-      if (mounted) {
-        setState(() => _isChecking = false);
-      }
+      if (mounted) setState(() => _isChecking = false);
     }
+  }
+
+  void _openPackages() {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF202B3D),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (context) => const _PackagesSheet(),
+    );
+  }
+
+  Widget _buildHome() {
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
+      children: [
+        Row(
+          children: [
+            Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(
+                color: const Color(0xFF2563EB).withValues(alpha: 0.18),
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: const Icon(Icons.directions_car_filled, color: Color(0xFF60A5FA), size: 25),
+            ),
+            const SizedBox(width: 12),
+            const Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('AutoCheck', style: TextStyle(fontSize: 21, fontWeight: FontWeight.w800, letterSpacing: 0.2)),
+                  Text('Контроль истории автомобиля', style: TextStyle(color: Colors.white60, fontSize: 12)),
+                ],
+              ),
+            ),
+            IconButton(
+              tooltip: 'Профиль',
+              onPressed: () => setState(() => _selectedIndex = 3),
+              icon: const Icon(Icons.account_circle_outlined, size: 27),
+            ),
+          ],
+        ),
+        const SizedBox(height: 26),
+        const Text('Проверяйте с уверенностью', style: TextStyle(fontSize: 25, height: 1.15, fontWeight: FontWeight.w800)),
+        const SizedBox(height: 7),
+        const Text('Узнайте историю автомобиля до покупки', style: TextStyle(color: Colors.white60)),
+        const SizedBox(height: 22),
+        Container(
+          padding: const EdgeInsets.all(18),
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(
+              colors: [Color(0xFF1E3A70), Color(0xFF17243A)],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+            ),
+            borderRadius: BorderRadius.circular(22),
+            border: Border.all(color: const Color(0xFF477FE5).withValues(alpha: 0.45)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Expanded(
+                    child: Text('Проверка автомобиля', style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
+                  ),
+                  Icon(Icons.verified_user_outlined, color: Colors.blue.shade200, size: 27),
+                ],
+              ),
+              const SizedBox(height: 6),
+              const Text('Введите госномер или VIN', style: TextStyle(color: Colors.white70, fontSize: 13)),
+              const SizedBox(height: 18),
+              TextField(
+                controller: _plateController,
+                maxLength: 9,
+                textCapitalization: TextCapitalization.characters,
+                inputFormatters: [
+                  TextInputFormatter.withFunction((oldValue, newValue) {
+                    final value = newValue.text.toUpperCase().replaceAll(RegExp(r'[^АВЕКМНОРСТУХ0-9]'), '');
+                    return TextEditingValue(text: value, selection: TextSelection.collapsed(offset: value.length));
+                  }),
+                ],
+                decoration: InputDecoration(
+                  counterText: '',
+                  filled: true,
+                  fillColor: const Color(0xFF101A2B),
+                  labelText: 'Государственный номер',
+                  hintText: 'А123АА777',
+                  prefixIcon: const Icon(Icons.directions_car_outlined),
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _vinController,
+                maxLength: 17,
+                textCapitalization: TextCapitalization.characters,
+                inputFormatters: [
+                  TextInputFormatter.withFunction((oldValue, newValue) {
+                    final value = newValue.text.toUpperCase().replaceAll(RegExp(r'[^A-HJ-NPR-Z0-9]'), '');
+                    return TextEditingValue(text: value, selection: TextSelection.collapsed(offset: value.length));
+                  }),
+                ],
+                decoration: InputDecoration(
+                  counterText: '',
+                  filled: true,
+                  fillColor: const Color(0xFF101A2B),
+                  labelText: 'VIN автомобиля',
+                  hintText: '17 символов',
+                  prefixIcon: const Icon(Icons.numbers),
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
+                ),
+              ),
+              const SizedBox(height: 16),
+              SizedBox(
+                width: double.infinity,
+                height: 54,
+                child: FilledButton.icon(
+                  onPressed: _isChecking ? null : _checkCar,
+                  icon: _isChecking
+                      ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                      : const Icon(Icons.search),
+                  label: Text(_isChecking ? 'Проверяем...' : 'Проверить автомобиль', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xFF3478F6),
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 24),
+        const Text('Быстрый доступ', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(child: _ShortcutCard(
+              icon: Icons.directions_car_outlined,
+              title: 'Мой гараж',
+              subtitle: 'Сохранённые авто',
+              onTap: () => setState(() => _selectedIndex = 1),
+            )),
+            const SizedBox(width: 12),
+            Expanded(child: _ShortcutCard(
+              icon: Icons.history,
+              title: 'История',
+              subtitle: 'Ваши отчёты',
+              onTap: () => setState(() => _selectedIndex = 2),
+            )),
+          ],
+        ),
+        const SizedBox(height: 12),
+        _ActionCard(
+          icon: Icons.card_giftcard,
+          title: 'Промокоды и подарки',
+          subtitle: 'Активируйте код и получите проверки на баланс',
+          trailing: const Icon(Icons.chevron_right, color: Colors.white54),
+          onTap: () => setState(() => _selectedIndex = 3),
+        ),
+        const SizedBox(height: 10),
+        _ActionCard(
+          icon: Icons.workspace_premium_outlined,
+          title: 'Выгодные пакеты проверок',
+          subtitle: '10 проверок по более выгодной цене',
+          trailing: const Icon(Icons.chevron_right, color: Colors.white54),
+          onTap: _openPackages,
+        ),
+        const SizedBox(height: 18),
+        const Center(
+          child: Text('Данные отчёта зависят от подключённых источников', textAlign: TextAlign.center, style: TextStyle(color: Colors.white38, fontSize: 11)),
+        ),
+      ],
+    );
   }
 
   @override
   Widget build(BuildContext context) {
+    final pages = <Widget>[
+      _buildHome(),
+      const VehicleHistoryScreen(initialTab: 1),
+      const VehicleHistoryScreen(initialTab: 0),
+      const AccountScreen(),
+    ];
+
     return Scaffold(
-      appBar: AppBar(
-        title: const Text(
-          'AutoCheck',
-          style: TextStyle(fontWeight: FontWeight.bold),
-        ),
-        centerTitle: true,
-        actions: [
-          IconButton(
-            tooltip: 'История и избранное',
-            icon: const Icon(Icons.history),
-            onPressed: () {
-              Navigator.push(
-                context,
-                MaterialPageRoute(builder: (_) => const VehicleHistoryScreen()),
-              );
-            },
-          ),
-          IconButton(
-            tooltip: 'Мой аккаунт',
-            icon: const Icon(Icons.account_circle_outlined),
-            onPressed: () {
-              Navigator.push(
-                context,
-                MaterialPageRoute(builder: (_) => const AccountScreen()),
-              );
-            },
-          ),
+      appBar: _selectedIndex == 0
+          ? null
+          : null,
+      body: IndexedStack(index: _selectedIndex, children: pages),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _selectedIndex,
+        onDestinationSelected: (index) => setState(() => _selectedIndex = index),
+        backgroundColor: const Color(0xFF151E2D),
+        indicatorColor: const Color(0xFF2563EB).withValues(alpha: 0.28),
+        labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+        destinations: const [
+          NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home), label: 'Главная'),
+          NavigationDestination(icon: Icon(Icons.garage_outlined), selectedIcon: Icon(Icons.garage), label: 'Гараж'),
+          NavigationDestination(icon: Icon(Icons.history_outlined), selectedIcon: Icon(Icons.history), label: 'История'),
+          NavigationDestination(icon: Icon(Icons.person_outline), selectedIcon: Icon(Icons.person), label: 'Профиль'),
         ],
       ),
-      body: Padding(
-        padding: const EdgeInsets.all(20),
+    );
+  }
+}
+
+class _ShortcutCard extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+
+  const _ShortcutCard({required this.icon, required this.title, required this.subtitle, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: const Color(0xFF202B3D),
+      borderRadius: BorderRadius.circular(17),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(17),
+        child: Padding(
+          padding: const EdgeInsets.all(15),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(icon, color: const Color(0xFF60A5FA), size: 25),
+              const SizedBox(height: 13),
+              Text(title, style: const TextStyle(fontWeight: FontWeight.bold)),
+              const SizedBox(height: 3),
+              Text(subtitle, style: const TextStyle(color: Colors.white54, fontSize: 11)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ActionCard extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final Widget trailing;
+  final VoidCallback onTap;
+
+  const _ActionCard({required this.icon, required this.title, required this.subtitle, required this.trailing, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      color: const Color(0xFF202B3D),
+      margin: EdgeInsets.zero,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      child: ListTile(
+        contentPadding: const EdgeInsets.symmetric(horizontal: 15, vertical: 5),
+        leading: Icon(icon, color: const Color(0xFF60A5FA), size: 27),
+        title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
+        subtitle: Text(subtitle, style: const TextStyle(color: Colors.white60, fontSize: 12)),
+        trailing: trailing,
+        onTap: onTap,
+      ),
+    );
+  }
+}
+
+class _PackagesSheet extends StatelessWidget {
+  const _PackagesSheet();
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(22, 24, 22, 28),
         child: Column(
+          mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const SizedBox(height: 35),
-            const Icon(
-              Icons.directions_car,
-              size: 85,
-              color: Colors.blue,
-            ),
-            const SizedBox(height: 20),
-            const Text(
-              'Проверка автомобиля',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 25,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-            const SizedBox(height: 12),
-            const Text(
-              'Узнай всю историю автомобиля перед покупкой',
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 35),
-            TextField(
-              controller: _plateController,
-              maxLength: 9,
-textCapitalization: TextCapitalization.characters,
-inputFormatters: [
-  TextInputFormatter.withFunction((oldValue, newValue) {
-    final text = newValue.text
-        .toUpperCase()
-        .replaceAll(RegExp(r'[^АВЕКМНОРСТУХ0-9]'), '');
-
-    return TextEditingValue(
-      text: text,
-      selection: TextSelection.collapsed(
-        offset: text.length,
-      ),
-    );
-  }),
-],
-              decoration: const InputDecoration(
-                labelText: 'Государственный номер',
-                hintText: 'А123АА777',
-                prefixIcon: Icon(Icons.directions_car),
-                border: OutlineInputBorder(),
-              ),
-            ),
+            const Text('Пакеты проверок', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 8),
+            const Text('Планируем сделать пакет из 10 проверок выгоднее, чем покупка каждой проверки отдельно.', style: TextStyle(color: Colors.white70)),
             const SizedBox(height: 18),
-            TextField(
-              controller: _vinController,
-              maxLength: 17,
-              textCapitalization: TextCapitalization.characters,
-              inputFormatters: [
-  TextInputFormatter.withFunction((oldValue, newValue) {
-    final text = newValue.text
-        .toUpperCase()
-        .replaceAll(RegExp(r'[^A-HJ-NPR-Z0-9]'), '');
-
-    return TextEditingValue(
-      text: text,
-      selection: TextSelection.collapsed(
-        offset: text.length,
-      ),
-    );
-  }),
-],
-              decoration: const InputDecoration(
-                labelText: 'VIN автомобиля',
-                hintText: 'Введите VIN',
-                prefixIcon: Icon(Icons.numbers),
-                border: OutlineInputBorder(),
+            Container(
+              padding: const EdgeInsets.all(17),
+              decoration: BoxDecoration(
+                color: const Color(0xFF17243A),
+                borderRadius: BorderRadius.circular(17),
+                border: Border.all(color: const Color(0xFF3478F6).withValues(alpha: 0.55)),
+              ),
+              child: const Row(
+                children: [
+                  Icon(Icons.workspace_premium, color: Color(0xFF60A5FA), size: 34),
+                  SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Пакет «10 проверок»', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+                        SizedBox(height: 4),
+                        Text('Специальная цена за одну проверку', style: TextStyle(color: Colors.white70, fontSize: 12)),
+                      ],
+                    ),
+                  ),
+                  Text('Скоро', style: TextStyle(color: Color(0xFF60A5FA), fontWeight: FontWeight.bold)),
+                ],
               ),
             ),
-            const SizedBox(height: 25),
-            SizedBox(
-              height: 55,
-              child: ElevatedButton(
-                onPressed: _isChecking ? null : _checkCar,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.blue,
-                  foregroundColor: Colors.white,
-                ),
-                child: _isChecking
-                    ? const SizedBox(
-                        width: 22,
-                        height: 22,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: Colors.white,
-                        ),
-                      )
-                    : const Text(
-                        'Проверить автомобиль',
-                        style: TextStyle(fontSize: 17),
-                      ),
-              ),
-            ),
+            const SizedBox(height: 14),
+            const Text('Покупка станет доступна после подключения платёжной системы. Сейчас мы не списываем деньги и не принимаем оплату в приложении.', style: TextStyle(color: Colors.white54, fontSize: 12)),
+            const SizedBox(height: 18),
+            FilledButton(onPressed: () => Navigator.pop(context), child: const Text('Понятно')),
           ],
         ),
       ),
