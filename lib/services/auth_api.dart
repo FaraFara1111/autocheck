@@ -84,6 +84,22 @@ class AuthApi {
     return items.whereType<Map>().map((item) => Map<String, dynamic>.from(item)).toList();
   }
 
+  static Future<List<Map<String, dynamic>>> moneyWalletHistory() async {
+    final token = await readToken();
+    if (token == null || token.isEmpty) throw const AuthException('Войдите в аккаунт');
+    final data = await _send('GET', '/wallet/money-history', token: token);
+    final items = data['items'];
+    if (items is! List) return [];
+    return items.whereType<Map>().map((item) => Map<String, dynamic>.from(item)).toList();
+  }
+
+  static Future<Map<String, dynamic>> demoTopUp(int amountRub) async {
+    final token = await readToken();
+    if (token == null || token.isEmpty) throw const AuthException('Войдите в аккаунт');
+    return _send('POST', '/wallet/demo-top-up',
+        token: token, body: {'amount_rub': amountRub});
+  }
+
   static Future<Map<String, dynamic>> adminOverview() async {
     final token = await readToken();
     if (token == null || token.isEmpty) throw const AuthException('Войдите в аккаунт');
