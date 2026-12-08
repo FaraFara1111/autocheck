@@ -3,7 +3,8 @@ import 'package:flutter/material.dart';
 import '../services/vehicle_store.dart';
 
 class VehicleHistoryScreen extends StatefulWidget {
-  const VehicleHistoryScreen({super.key});
+  final int initialTab;
+  const VehicleHistoryScreen({super.key, this.initialTab = 0});
 
   @override
   State<VehicleHistoryScreen> createState() => _VehicleHistoryScreenState();
