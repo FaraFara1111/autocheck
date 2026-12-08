@@ -26,8 +26,16 @@ class AutoCheckApp extends StatelessWidget {
         brightness: Brightness.dark,
         scaffoldBackgroundColor: const Color(0xFF101522),
         colorScheme: ColorScheme.fromSeed(
-          seedColor: Colors.blue,
+          seedColor: const Color(0xFF3478F6),
           brightness: Brightness.dark,
+        ).copyWith(
+          primary: const Color(0xFF3478F6),
+          surface: const Color(0xFF202B3D),
+        ),
+        appBarTheme: const AppBarTheme(
+          backgroundColor: Color(0xFF101522),
+          foregroundColor: Colors.white,
+          elevation: 0,
         ),
       ),
       home: const AuthGate(),
@@ -515,8 +523,6 @@ class _HomeScreenState extends State<HomeScreen> {
   int _selectedIndex = 0;
   bool _isChecking = false;
 
-  static const _pageTitles = ['AutoCheck', 'Мой гараж', 'История проверок', 'Профиль'];
-
   @override
   void dispose() {
     _plateController.dispose();
@@ -761,9 +767,6 @@ class _HomeScreenState extends State<HomeScreen> {
     ];
 
     return Scaffold(
-      appBar: _selectedIndex == 0
-          ? null
-          : null,
       body: IndexedStack(index: _selectedIndex, children: pages),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _selectedIndex,
@@ -773,8 +776,8 @@ class _HomeScreenState extends State<HomeScreen> {
         labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
         destinations: const [
           NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home), label: 'Главная'),
-          NavigationDestination(icon: Icon(Icons.garage_outlined), selectedIcon: Icon(Icons.garage), label: 'Гараж'),
-          NavigationDestination(icon: Icon(Icons.history_outlined), selectedIcon: Icon(Icons.history), label: 'История'),
+          NavigationDestination(icon: Icon(Icons.garage), selectedIcon: Icon(Icons.garage), label: 'Гараж'),
+          NavigationDestination(icon: Icon(Icons.history), selectedIcon: Icon(Icons.history), label: 'История'),
           NavigationDestination(icon: Icon(Icons.person_outline), selectedIcon: Icon(Icons.person), label: 'Профиль'),
         ],
       ),
