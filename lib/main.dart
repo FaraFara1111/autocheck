@@ -297,6 +297,7 @@ class AccountScreen extends StatefulWidget {
 class _AccountScreenState extends State<AccountScreen> {
   Map<String, dynamic>? _account;
   List<Map<String, dynamic>> _ledger = [];
+  List<Map<String, dynamic>> _moneyLedger = [];
   final _promoController = TextEditingController();
   String? _error;
   String? _promoMessage;
@@ -318,11 +319,15 @@ class _AccountScreenState extends State<AccountScreen> {
 
   Future<void> _loadAccount() async {
     try {
-      final data = await AuthApi.me();
-      final ledger = await AuthApi.walletHistory();
+      final results = await Future.wait([
+        AuthApi.me(),
+        AuthApi.walletHistory(),
+        AuthApi.moneyWalletHistory(),
+      ]);
       if (mounted) setState(() {
-        _account = data;
-        _ledger = ledger;
+        _account = results[0] as Map<String, dynamic>;
+        _ledger = results[1] as List<Map<String, dynamic>>;
+        _moneyLedger = results[2] as List<Map<String, dynamic>>;
         _error = null;
         _loading = false;
       });
@@ -332,6 +337,54 @@ class _AccountScreenState extends State<AccountScreen> {
         _loading = false;
       });
     }
+  }
+
+  Future<void> _demoTopUp(int amountRub) async {
+    try {
+      await AuthApi.demoTopUp(amountRub);
+      await _loadAccount();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Тестовое пополнение на $amountRub ₽ выполнено')),
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(error.toString())),
+        );
+      }
+    }
+  }
+
+  Future<void> _chooseDemoTopUp() async {
+    final amount = await showModalBottomSheet<int>(
+      context: context,
+      builder: (context) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text('Тестовое пополнение', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+              const SizedBox(height: 8),
+              const Text('Это демонстрационные рубли. Реального платежа и списания денег нет.'),
+              const SizedBox(height: 12),
+              for (final value in [100, 300, 500, 1000])
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: OutlinedButton(
+                    onPressed: () => Navigator.pop(context, value),
+                    child: Text('Начислить $value ₽ (тест)'),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (amount != null) await _demoTopUp(amount);
   }
 
   Future<void> _redeemPromo() async {
@@ -421,6 +474,39 @@ class _AccountScreenState extends State<AccountScreen> {
                       const SizedBox(height: 12),
                     ],
                     Card(
+                      color: const Color(0xFF172B49),
+                      child: Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            const Row(
+                              children: [
+                                Icon(Icons.account_balance_wallet, color: Color(0xFF60A5FA)),
+                                SizedBox(width: 8),
+                                Text('Денежный кошелёк', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17)),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              '${(_account?['money_balance'] is Map ? (_account!['money_balance'] as Map)['balance_rub'] : 0) ?? 0} ₽',
+                              style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w800),
+                            ),
+                            const SizedBox(height: 10),
+                            FilledButton.icon(
+                              onPressed: _chooseDemoTopUp,
+                              icon: const Icon(Icons.add),
+                              label: const Text('Пополнить (тестовый режим)'),
+                            ),
+                            const SizedBox(height: 4),
+                            const Text('Демонстрационный баланс. Реальные платежи пока не подключены.',
+                                style: TextStyle(color: Colors.white60, fontSize: 11)),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Card(
                       child: ListTile(
                         leading: const Icon(Icons.confirmation_number, color: Colors.blue),
                         title: const Text('Доступно проверок'),
@@ -465,6 +551,29 @@ class _AccountScreenState extends State<AccountScreen> {
                         ),
                       ),
                     ),
+                    const SizedBox(height: 18),
+                    const Text('История денежного кошелька',
+                        style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                    const SizedBox(height: 8),
+                    if (_moneyLedger.isEmpty)
+                      const Card(child: ListTile(
+                        leading: Icon(Icons.receipt_long),
+                        title: Text('Пополнений пока нет'),
+                      ))
+                    else
+                      ..._moneyLedger.map((entry) {
+                        final amount = entry['amount_rub'] is num ? (entry['amount_rub'] as num).toInt() : 0;
+                        final date = DateTime.tryParse(entry['created_at']?.toString() ?? '');
+                        final dateText = date == null
+                            ? ''
+                            : '${date.day.toString().padLeft(2, '0')}.${date.month.toString().padLeft(2, '0')}.${date.year}';
+                        return Card(child: ListTile(
+                          leading: const Icon(Icons.account_balance_wallet, color: Colors.lightBlueAccent),
+                          title: Text(entry['description']?.toString() ?? 'Операция'),
+                          subtitle: Text(dateText),
+                          trailing: Text('+$amount ₽'),
+                        ));
+                      }),
                     const SizedBox(height: 18),
                     const Text('История операций',
                         style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
