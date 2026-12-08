@@ -5,6 +5,7 @@ import 'services/auth_api.dart';
 import 'screens/sale_contract_screen.dart';
 import 'screens/vehicle_history_screen.dart';
 import 'screens/inspection_checklist_screen.dart';
+import 'screens/admin_screen.dart';
 import 'services/vehicle_store.dart';
 import 'services/report_pdf.dart';
 
@@ -393,6 +394,24 @@ class _AccountScreenState extends State<AccountScreen> {
                       style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
                     ),
                     const SizedBox(height: 24),
+                    if (_account?['is_admin'] == true) ...[
+                      Card(
+                        color: Colors.blue.withValues(alpha: 0.14),
+                        child: ListTile(
+                          leading: const Icon(Icons.admin_panel_settings, color: Colors.blueAccent),
+                          title: const Text('Панель администратора', style: TextStyle(fontWeight: FontWeight.bold)),
+                          subtitle: const Text('Пользователи, балансы, статистика и промокоды'),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () {
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(builder: (_) => const AdminScreen()),
+                            );
+                          },
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
                     Card(
                       child: ListTile(
                         leading: const Icon(Icons.confirmation_number, color: Colors.blue),
