@@ -84,6 +84,52 @@ class AuthApi {
     return items.whereType<Map>().map((item) => Map<String, dynamic>.from(item)).toList();
   }
 
+  static Future<Map<String, dynamic>> adminOverview() async {
+    final token = await readToken();
+    if (token == null || token.isEmpty) throw const AuthException('Войдите в аккаунт');
+    return _send('GET', '/admin/overview', token: token);
+  }
+
+  static Future<List<Map<String, dynamic>>> adminUsers() async {
+    final token = await readToken();
+    if (token == null || token.isEmpty) throw const AuthException('Войдите в аккаунт');
+    final data = await _send('GET', '/admin/users', token: token);
+    final items = data['items'];
+    if (items is! List) return [];
+    return items.whereType<Map>().map((item) => Map<String, dynamic>.from(item)).toList();
+  }
+
+  static Future<Map<String, dynamic>> adminAdjustWallet({
+    required String email,
+    required int delta,
+    required String bucket,
+    required String reason,
+  }) async {
+    final token = await readToken();
+    if (token == null || token.isEmpty) throw const AuthException('Войдите в аккаунт');
+    return _send('POST', '/admin/wallet/adjust', token: token, body: {
+      'email': email, 'delta': delta, 'bucket': bucket, 'reason': reason,
+    });
+  }
+
+  static Future<Map<String, dynamic>> adminCreatePromo({
+    required String code,
+    required int giftChecks,
+    int? maxActivations,
+    String? expiresAt,
+    String? label,
+  }) async {
+    final token = await readToken();
+    if (token == null || token.isEmpty) throw const AuthException('Войдите в аккаунт');
+    return _send('POST', '/admin/promocodes', token: token, body: {
+      'code': code,
+      'gift_checks': giftChecks,
+      'max_activations': maxActivations,
+      'expires_at': expiresAt,
+      'label': label,
+    });
+  }
+
   static Future<void> logout() async {
     final token = await readToken();
     if (token == null) return;
