@@ -1,6 +1,7 @@
 import os
 import re
 import time
+from datetime import datetime
 from collections import defaultdict, deque
 
 
@@ -14,12 +15,14 @@ try:
     from .vin_decoder import decode_vin_with_nhtsa
     from .auth import login_account, register_account, resolve_session, revoke_session
     from .wallet import get_wallet_balance, get_wallet_ledger, redeem_promo_code
+    from .admin import get_admin_overview, list_users, adjust_user_wallet, admin_create_promo
 except ImportError:
     # Also supports running Uvicorn from inside the backend folder.
     from report import build_empty_report
     from vin_decoder import decode_vin_with_nhtsa
     from auth import login_account, register_account, resolve_session, revoke_session
     from wallet import get_wallet_balance, get_wallet_ledger, redeem_promo_code
+    from admin import get_admin_overview, list_users, adjust_user_wallet, admin_create_promo
 
 app = FastAPI(
     title="AutoCheck API",
@@ -93,6 +96,21 @@ class PromoRequest(BaseModel):
     code: str
 
 
+class AdminWalletAdjustment(BaseModel):
+    email: str
+    bucket: str = "gift_checks"
+    delta: int
+    reason: str
+
+
+class AdminPromoRequest(BaseModel):
+    code: str
+    gift_checks: int
+    max_activations: int | None = None
+    expires_at: str | None = None
+    label: str | None = None
+
+
 class CarRequest(BaseModel):
     vin: str | None = None
     plate: str | None = None
@@ -141,6 +159,13 @@ def current_account(
     return account
 
 
+def require_admin(account=Depends(current_account)):
+    configured_email = os.getenv("AUTOCHECK_ADMIN_EMAIL", "").strip().lower()
+    if not configured_email or account["email"].strip().lower() != configured_email:
+        raise HTTPException(status_code=403, detail="Доступ только для администратора")
+    return account
+
+
 @app.get("/")
 def home():
     return {"status": "online", "project": "AutoCheck", "api_version": app.version}
@@ -174,6 +199,7 @@ def me(account=Depends(current_account)):
     return {
         "account_id": account["account_id"],
         "email": account["email"],
+        "is_admin": bool(os.getenv("AUTOCHECK_ADMIN_EMAIL", "").strip()) and account["email"].strip().lower() == os.getenv("AUTOCHECK_ADMIN_EMAIL", "").strip().lower(),
         "balance": get_wallet_balance(account_id=account["account_id"]),
     }
 
@@ -199,6 +225,44 @@ def redeem_promo(request: PromoRequest, http_request: Request, account=Depends(c
 @app.get("/wallet/history")
 def wallet_history(account=Depends(current_account)):
     return {"items": get_wallet_ledger(account_id=account["account_id"])}
+
+
+@app.get("/admin/overview")
+def admin_overview(admin=Depends(require_admin)):
+    return get_admin_overview()
+
+
+@app.get("/admin/users")
+def admin_users(limit: int = 100, offset: int = 0, admin=Depends(require_admin)):
+    return list_users(limit=limit, offset=offset)
+
+
+@app.post("/admin/wallet/adjust")
+def admin_wallet_adjustment(request: AdminWalletAdjustment, admin=Depends(require_admin)):
+    try:
+        return adjust_user_wallet(
+            email=request.email,
+            bucket=request.bucket,
+            delta=request.delta,
+            reason=request.reason,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+
+@app.post("/admin/promocodes")
+def admin_promocode_create(request: AdminPromoRequest, admin=Depends(require_admin)):
+    try:
+        expiry = datetime.fromisoformat(request.expires_at) if request.expires_at else None
+        return admin_create_promo(
+            code=request.code,
+            gift_checks=request.gift_checks,
+            max_activations=request.max_activations,
+            expires_at=expiry,
+            label=request.label,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
 
 
 @app.post("/check-car")
