@@ -19,7 +19,7 @@ class _VehicleHistoryScreenState extends State<VehicleHistoryScreen>
   @override
   void initState() {
     super.initState();
-    _tabs = TabController(length: 2, vsync: this);
+    _tabs = TabController(length: 2, vsync: this, initialIndex: widget.initialTab.clamp(0, 1));
     _load();
   }
 
