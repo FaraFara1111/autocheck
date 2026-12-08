@@ -59,6 +59,24 @@ def initialize_wallet_storage() -> None:
                 UNIQUE(code_hash, account_id)
             );
 
+            CREATE TABLE IF NOT EXISTS money_wallets (
+                account_id TEXT PRIMARY KEY,
+                balance_rub INTEGER NOT NULL DEFAULT 0 CHECK (balance_rub >= 0),
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS money_ledger (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                account_id TEXT NOT NULL,
+                entry_type TEXT NOT NULL,
+                amount_rub INTEGER NOT NULL,
+                description TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_money_ledger_account
+                ON money_ledger(account_id, id DESC);
+
             CREATE TABLE IF NOT EXISTS wallet_ledger (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 account_id TEXT NOT NULL,
@@ -261,3 +279,59 @@ def get_wallet_ledger(*, account_id: str, limit: int = 50) -> list[dict[str, Any
             (account_id, safe_limit),
         ).fetchall()
     return [dict(row) for row in rows]
+
+
+
+def get_money_balance(*, account_id: str) -> dict[str, int]:
+    """Return a separate RUB balance; it is not a payment-provider balance."""
+    initialize_wallet_storage()
+    with _connect() as db:
+        row = db.execute(
+            "SELECT balance_rub FROM money_wallets WHERE account_id = ?",
+            (account_id,),
+        ).fetchone()
+    return {"balance_rub": int(row["balance_rub"]) if row else 0}
+
+
+def get_money_ledger(*, account_id: str, limit: int = 50) -> list[dict[str, Any]]:
+    safe_limit = max(1, min(int(limit), 100))
+    initialize_wallet_storage()
+    with _connect() as db:
+        rows = db.execute(
+            """SELECT entry_type, amount_rub, description, created_at
+               FROM money_ledger WHERE account_id = ?
+               ORDER BY id DESC LIMIT ?""",
+            (account_id, safe_limit),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def demo_top_up_money_wallet(*, account_id: str, amount_rub: int) -> dict[str, Any]:
+    """Credit demo-only funds. Never use as proof of a real payment."""
+    allowed_amounts = {100, 300, 500, 1000}
+    if amount_rub not in allowed_amounts:
+        raise ValueError("Выберите тестовое пополнение: 100, 300, 500 или 1000 ₽")
+    now = datetime.now(timezone.utc).isoformat()
+    initialize_wallet_storage()
+    with _connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute(
+            """INSERT INTO money_wallets (account_id, balance_rub, updated_at)
+               VALUES (?, ?, ?)
+               ON CONFLICT(account_id) DO UPDATE SET
+                 balance_rub = money_wallets.balance_rub + excluded.balance_rub,
+                 updated_at = excluded.updated_at""",
+            (account_id, amount_rub, now),
+        )
+        db.execute(
+            """INSERT INTO money_ledger
+               (account_id, entry_type, amount_rub, description, created_at)
+               VALUES (?, 'demo_top_up', ?, ?, ?)""",
+            (account_id, amount_rub, f"ТЕСТОВОЕ пополнение (+{amount_rub} ₽)", now),
+        )
+        row = db.execute(
+            "SELECT balance_rub FROM money_wallets WHERE account_id = ?",
+            (account_id,),
+        ).fetchone()
+        db.commit()
+    return {"success": True, "demo": True, "balance_rub": row["balance_rub"]}
