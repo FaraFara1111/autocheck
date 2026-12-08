@@ -14,14 +14,14 @@ try:
     from .report import build_empty_report
     from .vin_decoder import decode_vin_with_nhtsa
     from .auth import login_account, register_account, resolve_session, revoke_session
-    from .wallet import get_wallet_balance, get_wallet_ledger, redeem_promo_code
+    from .wallet import get_wallet_balance, get_wallet_ledger, get_money_balance, get_money_ledger, demo_top_up_money_wallet, redeem_promo_code
     from .admin import get_admin_overview, list_users, adjust_user_wallet, admin_create_promo
 except ImportError:
     # Also supports running Uvicorn from inside the backend folder.
     from report import build_empty_report
     from vin_decoder import decode_vin_with_nhtsa
     from auth import login_account, register_account, resolve_session, revoke_session
-    from wallet import get_wallet_balance, get_wallet_ledger, redeem_promo_code
+    from wallet import get_wallet_balance, get_wallet_ledger, get_money_balance, get_money_ledger, demo_top_up_money_wallet, redeem_promo_code
     from admin import get_admin_overview, list_users, adjust_user_wallet, admin_create_promo
 
 app = FastAPI(
@@ -94,6 +94,10 @@ class AccountRequest(BaseModel):
 
 class PromoRequest(BaseModel):
     code: str
+
+
+class DemoTopUpRequest(BaseModel):
+    amount_rub: int
 
 
 class AdminWalletAdjustment(BaseModel):
@@ -201,6 +205,7 @@ def me(account=Depends(current_account)):
         "email": account["email"],
         "is_admin": bool(os.getenv("AUTOCHECK_ADMIN_EMAIL", "").strip()) and account["email"].strip().lower() == os.getenv("AUTOCHECK_ADMIN_EMAIL", "").strip().lower(),
         "balance": get_wallet_balance(account_id=account["account_id"]),
+        "money_balance": get_money_balance(account_id=account["account_id"]),
     }
 
 
@@ -225,6 +230,24 @@ def redeem_promo(request: PromoRequest, http_request: Request, account=Depends(c
 @app.get("/wallet/history")
 def wallet_history(account=Depends(current_account)):
     return {"items": get_wallet_ledger(account_id=account["account_id"])}
+
+
+@app.get("/wallet/money-history")
+def wallet_money_history(account=Depends(current_account)):
+    return {"items": get_money_ledger(account_id=account["account_id"])}
+
+
+@app.post("/wallet/demo-top-up")
+def wallet_demo_top_up(request: DemoTopUpRequest, account=Depends(current_account)):
+    if os.getenv("AUTOCHECK_DEMO_PAYMENTS", "").strip().lower() not in {"1", "true", "yes"}:
+        raise HTTPException(status_code=404, detail="Тестовое пополнение отключено")
+    try:
+        return demo_top_up_money_wallet(
+            account_id=account["account_id"],
+            amount_rub=request.amount_rub,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
 
 
 @app.get("/admin/overview")
