@@ -80,6 +80,8 @@ def initialize_wallet_storage() -> None:
                 report_id TEXT NOT NULL,
                 source TEXT NOT NULL,
                 charged_rub INTEGER NOT NULL DEFAULT 0,
+                report_number INTEGER,
+                status TEXT NOT NULL DEFAULT 'completed',
                 created_at TEXT NOT NULL,
                 UNIQUE(account_id, report_id)
             );
@@ -103,6 +105,11 @@ def initialize_wallet_storage() -> None:
         ledger_columns = {row[1] for row in db.execute("PRAGMA table_info(wallet_ledger)")}
         if "amount_rub" not in ledger_columns:
             db.execute("ALTER TABLE wallet_ledger ADD COLUMN amount_rub INTEGER NOT NULL DEFAULT 0")
+        charge_columns = {row[1] for row in db.execute("PRAGMA table_info(wallet_report_charges)")}
+        if "report_number" not in charge_columns:
+            db.execute("ALTER TABLE wallet_report_charges ADD COLUMN report_number INTEGER")
+        if "status" not in charge_columns:
+            db.execute("ALTER TABLE wallet_report_charges ADD COLUMN status TEXT NOT NULL DEFAULT 'completed'")
 
 
 def _normalize_code(code: str) -> str:
@@ -304,12 +311,12 @@ def get_wallet_balance(*, account_id: str) -> dict[str, Any]:
     }
 
 
-def charge_successful_report(*, account_id: str, report_id: str) -> dict[str, Any]:
-    """Charge only after the trusted report provider has successfully built a full report.
+def reserve_report_charge(*, account_id: str, report_id: str) -> dict[str, Any]:
+    """Reserve one available check or the current ruble price before requesting a paid report.
 
-    The report_id makes retries idempotent. This function must only be called by
-    server-side report orchestration after provider success, never by a client
-    claiming that a report succeeded.
+    Only one paid report may be in flight per account. This keeps loyalty pricing
+    deterministic and prevents multiple concurrent requests from reserving the
+    same tier. The backend must finalize on provider success or refund on failure.
     """
     clean_report_id = str(report_id).strip()
     if not clean_report_id or len(clean_report_id) > 160:
@@ -319,27 +326,37 @@ def charge_successful_report(*, account_id: str, report_id: str) -> dict[str, An
     with _connect() as db:
         db.execute("BEGIN IMMEDIATE")
         existing = db.execute(
-            """SELECT source, charged_rub FROM wallet_report_charges
-               WHERE account_id=? AND report_id=?""",
+            """SELECT source, charged_rub, report_number, status
+               FROM wallet_report_charges WHERE account_id=? AND report_id=?""",
             (account_id, clean_report_id),
         ).fetchone()
         if existing:
-            row = db.execute(
-                """SELECT paid_checks, gift_checks, balance_rub, paid_report_count
-                   FROM wallets WHERE account_id=?""",
-                (account_id,),
-            ).fetchone()
+            if existing["status"] == "refunded":
+                db.rollback()
+                raise ValueError("Эта попытка отчёта уже отменена. Создайте новый запрос.")
             db.commit()
             return {
-                "success": True, "already_charged": True,
-                "source": existing["source"], "charged_rub": existing["charged_rub"],
+                "success": True,
+                "already_reserved": existing["status"] == "reserved",
+                "already_charged": existing["status"] == "completed",
+                "source": existing["source"],
+                "charged_rub": existing["charged_rub"],
+                "report_number": existing["report_number"],
                 "balance": get_wallet_balance(account_id=account_id),
             }
 
+        pending = db.execute(
+            """SELECT report_id FROM wallet_report_charges
+               WHERE account_id=? AND status='reserved' LIMIT 1""",
+            (account_id,),
+        ).fetchone()
+        if pending:
+            db.rollback()
+            raise ValueError("У вас уже формируется полный отчёт. Дождитесь его завершения.")
+
         db.execute(
             """INSERT INTO wallets (account_id, updated_at)
-               VALUES (?, ?)
-               ON CONFLICT(account_id) DO NOTHING""",
+               VALUES (?, ?) ON CONFLICT(account_id) DO NOTHING""",
             (account_id, now),
         )
         wallet = db.execute(
@@ -350,24 +367,25 @@ def charge_successful_report(*, account_id: str, report_id: str) -> dict[str, An
 
         source = "ruble_balance"
         charged_rub = 0
+        report_number = None
         paid_checks = wallet["paid_checks"]
         gift_checks = wallet["gift_checks"]
         balance_rub = wallet["balance_rub"]
-        paid_report_count = wallet["paid_report_count"]
 
         if gift_checks > 0:
             gift_checks -= 1
             source = "gift_check"
-            entry_type = "gift_report_used"
+            entry_type = "gift_report_reserved"
             ledger_amount = -1
         elif paid_checks > 0:
             paid_checks -= 1
             source = "prepaid_check"
-            entry_type = "prepaid_report_used"
+            entry_type = "prepaid_report_reserved"
             ledger_amount = -1
-            paid_report_count += 1
+            report_number = wallet["paid_report_count"] + 1
         else:
-            price = get_report_price(paid_report_count)["next_report_price_rub"]
+            report_number = wallet["paid_report_count"] + 1
+            price = get_report_price(report_number - 1)["next_report_price_rub"]
             if balance_rub < price:
                 db.rollback()
                 raise ValueError(
@@ -375,25 +393,24 @@ def charge_successful_report(*, account_id: str, report_id: str) -> dict[str, An
                 )
             balance_rub -= price
             charged_rub = price
-            entry_type = "full_report_charge"
+            entry_type = "full_report_reserved"
             ledger_amount = 0
-            paid_report_count += 1
 
         db.execute(
             """UPDATE wallets SET paid_checks=?, gift_checks=?, balance_rub=?,
-                      paid_report_count=?, updated_at=? WHERE account_id=?""",
-            (paid_checks, gift_checks, balance_rub, paid_report_count, now, account_id),
+                      updated_at=? WHERE account_id=?""",
+            (paid_checks, gift_checks, balance_rub, now, account_id),
         )
         db.execute(
             """INSERT INTO wallet_report_charges
-               (account_id, report_id, source, charged_rub, created_at)
-               VALUES (?, ?, ?, ?, ?)""",
-            (account_id, clean_report_id, source, charged_rub, now),
+               (account_id, report_id, source, charged_rub, report_number, status, created_at)
+               VALUES (?, ?, ?, ?, ?, 'reserved', ?)""",
+            (account_id, clean_report_id, source, charged_rub, report_number, now),
         )
         description = (
-            "Использована подарочная проверка" if source == "gift_check"
-            else "Использована ранее купленная проверка" if source == "prepaid_check"
-            else "Оплата успешно сформированного полного отчёта"
+            "Зарезервирована подарочная проверка" if source == "gift_check"
+            else "Зарезервирована ранее купленная проверка" if source == "prepaid_check"
+            else "Зарезервирована сумма за полный отчёт"
         )
         db.execute(
             """INSERT INTO wallet_ledger
@@ -405,11 +422,143 @@ def charge_successful_report(*, account_id: str, report_id: str) -> dict[str, An
 
     return {
         "success": True,
+        "already_reserved": False,
         "already_charged": False,
         "source": source,
         "charged_rub": charged_rub,
+        "report_number": report_number,
         "balance": get_wallet_balance(account_id=account_id),
     }
+
+
+def finalize_report_charge(*, account_id: str, report_id: str) -> dict[str, Any]:
+    """Finalize a reservation after the trusted provider successfully returns a report."""
+    clean_report_id = str(report_id).strip()
+    now = datetime.now(timezone.utc).isoformat()
+    initialize_wallet_storage()
+    with _connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        charge = db.execute(
+            """SELECT source, charged_rub, status FROM wallet_report_charges
+               WHERE account_id=? AND report_id=?""",
+            (account_id, clean_report_id),
+        ).fetchone()
+        if charge is None:
+            db.rollback()
+            raise ValueError("Резервирование оплаты не найдено")
+        if charge["status"] == "completed":
+            db.commit()
+            return {
+                "success": True,
+                "already_charged": True,
+                "source": charge["source"],
+                "charged_rub": charge["charged_rub"],
+                "balance": get_wallet_balance(account_id=account_id),
+            }
+        if charge["status"] != "reserved":
+            db.rollback()
+            raise ValueError("Нельзя завершить отменённый платёж")
+        if charge["source"] != "gift_check":
+            db.execute(
+                """UPDATE wallets SET paid_report_count=paid_report_count+1, updated_at=?
+                   WHERE account_id=?""",
+                (now, account_id),
+            )
+        db.execute(
+            """UPDATE wallet_report_charges SET status='completed'
+               WHERE account_id=? AND report_id=?""",
+            (account_id, clean_report_id),
+        )
+        db.execute(
+            """INSERT INTO wallet_ledger
+               (account_id, entry_type, amount, amount_rub, description, created_at)
+               VALUES (?, 'report_charge_completed', 0, 0, 'Полный отчёт успешно сформирован', ?)""",
+            (account_id, now),
+        )
+        db.commit()
+    return {
+        "success": True,
+        "already_charged": False,
+        "source": charge["source"],
+        "charged_rub": charge["charged_rub"],
+        "balance": get_wallet_balance(account_id=account_id),
+    }
+
+
+def refund_report_reservation(*, account_id: str, report_id: str, reason: str) -> dict[str, Any]:
+    """Restore a reserved check or rubles if the trusted report provider fails."""
+    clean_report_id = str(report_id).strip()
+    clean_reason = reason.strip()
+    if not clean_report_id or len(clean_report_id) > 160:
+        raise ValueError("Некорректный идентификатор отчёта")
+    if not clean_reason or len(clean_reason) > 200:
+        raise ValueError("Укажите причину возврата (до 200 символов)")
+    now = datetime.now(timezone.utc).isoformat()
+    initialize_wallet_storage()
+    with _connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        charge = db.execute(
+            """SELECT source, charged_rub, status FROM wallet_report_charges
+               WHERE account_id=? AND report_id=?""",
+            (account_id, clean_report_id),
+        ).fetchone()
+        if charge is None:
+            db.rollback()
+            raise ValueError("Резервирование оплаты не найдено")
+        if charge["status"] == "refunded":
+            db.commit()
+            return {
+                "success": True,
+                "already_refunded": True,
+                "balance": get_wallet_balance(account_id=account_id),
+            }
+        if charge["status"] != "reserved":
+            db.rollback()
+            raise ValueError("Нельзя вернуть оплату за уже сформированный отчёт")
+        if charge["source"] == "gift_check":
+            db.execute(
+                "UPDATE wallets SET gift_checks=gift_checks+1, updated_at=? WHERE account_id=?",
+                (now, account_id),
+            )
+            ledger_amount, ledger_rub, entry_type = 1, 0, "gift_report_refunded"
+        elif charge["source"] == "prepaid_check":
+            db.execute(
+                "UPDATE wallets SET paid_checks=paid_checks+1, updated_at=? WHERE account_id=?",
+                (now, account_id),
+            )
+            ledger_amount, ledger_rub, entry_type = 1, 0, "prepaid_report_refunded"
+        else:
+            db.execute(
+                "UPDATE wallets SET balance_rub=balance_rub+?, updated_at=? WHERE account_id=?",
+                (charge["charged_rub"], now, account_id),
+            )
+            ledger_amount, ledger_rub, entry_type = 0, charge["charged_rub"], "report_payment_refunded"
+        db.execute(
+            """UPDATE wallet_report_charges SET status='refunded'
+               WHERE account_id=? AND report_id=?""",
+            (account_id, clean_report_id),
+        )
+        db.execute(
+            """INSERT INTO wallet_ledger
+               (account_id, entry_type, amount, amount_rub, description, created_at)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (account_id, entry_type, ledger_amount, ledger_rub,
+             f"Возврат: {clean_reason}", now),
+        )
+        db.commit()
+    return {
+        "success": True,
+        "already_refunded": False,
+        "balance": get_wallet_balance(account_id=account_id),
+    }
+
+
+def charge_successful_report(*, account_id: str, report_id: str) -> dict[str, Any]:
+    """Convenience wrapper for tests: reserve and immediately finalize a successful report."""
+    reservation = reserve_report_charge(account_id=account_id, report_id=report_id)
+    if reservation.get("already_charged"):
+        return reservation
+    return finalize_report_charge(account_id=account_id, report_id=report_id)
 
 
 def admin_adjust_user_money(*, account_id: str, delta_rub: int, reason: str) -> dict[str, Any]:
