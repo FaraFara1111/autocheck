@@ -23,11 +23,17 @@ The counter is lifetime-based and is not reset when the user spends their wallet
 - `GET /wallet/history` includes both legacy check amounts and `amount_rub`.
 - `POST /admin/wallet/adjust-money` is restricted to the configured administrator and is intended for controlled test/support adjustments only.
 
-## Charging rule
+## Paid report flow
 
-`backend.wallet.charge_successful_report(account_id, report_id)` is an internal server-side primitive. Call it only after the external report provider has successfully returned the full report and the backend has assembled the report response. Never expose it as a client-controlled endpoint or accept a client-supplied "success" flag.
+The backend wallet exposes three internal server-side operations:
 
-The unique (account_id, report_id) record makes retries idempotent. Gift checks are consumed first, then legacy prepaid checks, then rubles. A paid report increments the lifetime loyalty counter only when it consumes a prepaid check or rubles.
+1. `reserve_report_charge(account_id, report_id)` — call before contacting the report provider. It reserves a gift check, prepaid check or the current ruble price. Only one paid report may be in flight per account, so loyalty tiers remain deterministic.
+2. `finalize_report_charge(account_id, report_id)` — call only after the provider returned a valid full report and the backend assembled it successfully.
+3. `refund_report_reservation(account_id, report_id, reason)` — call on provider failure, timeout or report assembly failure to restore the reserved money/check.
+
+The unique (account_id, report_id) record makes retries idempotent. Gift checks are consumed first, then legacy prepaid checks, then rubles. A paid report increments the lifetime loyalty counter only when finalized successfully. Never expose these operations as client-controlled endpoints or accept a client-supplied "success" flag.
+
+The current `/check-car` endpoint still returns only the short report and does not reserve or charge a paid report. Keep it that way until a real full-report data provider is connected.
 
 ## Development top-up mode
 
