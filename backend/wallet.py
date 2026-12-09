@@ -265,25 +265,35 @@ def redeem_promo_code(*, account_id: str, code: str) -> dict[str, Any]:
     }
 
 
+REPORT_PRICE_TIERS: tuple[dict[str, Any], ...] = (
+    {"from_report": 1, "to_report": 1, "price_rub": 200, "tier": "Новый клиент"},
+    {"from_report": 2, "to_report": 4, "price_rub": 180, "tier": "Постоянный клиент"},
+    {"from_report": 5, "to_report": 9, "price_rub": 170, "tier": "Постоянный клиент"},
+    {"from_report": 10, "to_report": 19, "price_rub": 160, "tier": "Постоянный клиент"},
+    {"from_report": 20, "to_report": None, "price_rub": 150, "tier": "VIP-клиент"},
+)
+
+
+def get_report_price_table() -> list[dict[str, Any]]:
+    """Return a copy of the authoritative loyalty price table."""
+    return [dict(tier) for tier in REPORT_PRICE_TIERS]
+
+
 def get_report_price(successful_paid_reports: int) -> dict[str, Any]:
     """Price the next paid report using the customer's lifetime paid-report count."""
     count = max(0, int(successful_paid_reports))
     report_number = count + 1
-    if report_number == 1:
-        price, tier = 200, "Новый клиент"
-    elif report_number <= 4:
-        price, tier = 180, "Постоянный клиент"
-    elif report_number <= 9:
-        price, tier = 170, "Постоянный клиент"
-    elif report_number <= 19:
-        price, tier = 160, "Постоянный клиент"
-    else:
-        price, tier = 150, "VIP-клиент"
+    selected = next(
+        tier for tier in REPORT_PRICE_TIERS
+        if report_number >= tier["from_report"]
+        and (tier["to_report"] is None or report_number <= tier["to_report"])
+    )
+    price = selected["price_rub"]
     return {
         "successful_paid_reports": count,
         "next_report_number": report_number,
         "next_report_price_rub": price,
-        "tier": tier,
+        "tier": selected["tier"],
         "discount_rub": 200 - price,
     }
 
