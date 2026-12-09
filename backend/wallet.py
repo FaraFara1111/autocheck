@@ -1,7 +1,8 @@
 """Persistent wallet, loyalty pricing and promo-code primitives for AutoCheck.
 
-Report charging is an internal server-side operation and must only run after
-the full-report provider has succeeded.
+Paid report reservations/finalization/refunds are internal server-side operations.
+Reserve before calling the provider, finalize only after a successful full report,
+and refund on provider or report-assembly failure.
 """
 from __future__ import annotations
 
