@@ -79,6 +79,20 @@ class AuthApi {
     return _send('GET', '/wallet/pricing', token: token);
   }
 
+  static Future<Map<String, dynamic>> testTopUp({
+    required int amountRub,
+    required String requestId,
+  }) async {
+    final token = await readToken();
+    if (token == null || token.isEmpty) {
+      throw const AuthException('Войдите в аккаунт');
+    }
+    return _send('POST', '/wallet/test-topup', token: token, body: {
+      'amount_rub': amountRub,
+      'request_id': requestId,
+    });
+  }
+
   static Future<List<Map<String, dynamic>>> walletHistory() async {
     final token = await readToken();
     if (token == null || token.isEmpty) {
