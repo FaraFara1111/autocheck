@@ -524,7 +524,7 @@ class _AccountScreenState extends State<AccountScreen> {
                             const Text('Персональные скидки', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
                             const SizedBox(height: 6),
                             Text(
-                              'Успешных платных отчётов: ${_pricing['successful_paid_reports'] ?? balance['successful_paid_reports'] ?? 0}. Следующий отчёт №${_pricing['next_report_number'] ?? balance['next_report_number'] ?? 1}.',
+                              "Успешных платных отчётов: ${_pricing['successful_paid_reports'] ?? balance['successful_paid_reports'] ?? 0}. Следующий отчёт №${_pricing['next_report_number'] ?? balance['next_report_number'] ?? 1}.",
                               style: const TextStyle(color: Colors.white70, fontSize: 12),
                             ),
                             const SizedBox(height: 10),
