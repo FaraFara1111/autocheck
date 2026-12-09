@@ -37,7 +37,7 @@ The current `/check-car` endpoint still returns only the short report and does n
 
 ## Development top-up mode
 
-To test wallet UI locally without a payment provider, set `AUTOCHECK_ENABLE_TEST_TOPUPS=1` in the local backend process environment and restart the API. The app will show a clearly marked test top-up action. Credits are virtual, recorded in the ledger, and protected against duplicate request IDs. Remove the variable or set it to `0` to disable the endpoint. This is not a payment simulation that proves money was received.
+To test wallet UI locally without a payment provider, set `AUTOCHECK_ENABLE_TEST_TOPUPS=1` in the local backend process environment and restart the API. The configured administrator account will see a clearly marked test top-up action. Credits are virtual, recorded in the ledger, and protected against duplicate request IDs. Remove the variable or set it to `0` to disable the endpoint. This is not a payment simulation that proves money was received.
 
 ## Payment integration status
 
