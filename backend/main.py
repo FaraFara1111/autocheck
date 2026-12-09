@@ -14,7 +14,7 @@ try:
     from .report import build_empty_report
     from .vin_decoder import decode_vin_with_nhtsa
     from .auth import login_account, register_account, resolve_session, revoke_session
-    from .wallet import get_wallet_balance, get_wallet_ledger, redeem_promo_code, get_report_price, apply_test_topup
+    from .wallet import get_wallet_balance, get_wallet_ledger, redeem_promo_code, get_report_price, get_report_price_table, apply_test_topup
     from .admin import get_admin_overview, list_users, adjust_user_wallet, admin_create_promo, adjust_user_money
 except ImportError:
     # Also supports running Uvicorn from inside the backend folder.
@@ -268,13 +268,7 @@ def wallet_pricing(account=Depends(current_account)):
             and account["email"].strip().lower() == os.getenv("AUTOCHECK_ADMIN_EMAIL", "").strip().lower()
         ),
         "real_payments_enabled": False,
-        "pricing": [
-            {"from_report": 1, "to_report": 1, "price_rub": 200, "tier": "Новый клиент"},
-            {"from_report": 2, "to_report": 4, "price_rub": 180, "tier": "Постоянный клиент"},
-            {"from_report": 5, "to_report": 9, "price_rub": 170, "tier": "Постоянный клиент"},
-            {"from_report": 10, "to_report": 19, "price_rub": 160, "tier": "Постоянный клиент"},
-            {"from_report": 20, "to_report": None, "price_rub": 150, "tier": "VIP-клиент"},
-        ],
+        "pricing": get_report_price_table(),
     }
 
 
