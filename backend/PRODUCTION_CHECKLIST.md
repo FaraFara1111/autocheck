@@ -9,6 +9,8 @@ This project is still in development. Do not expose the current API publicly or 
 - Basic per-process throttling is enabled for registration, login and promo redemption.
 - CORS origins can be configured with AUTOCHECK_ALLOWED_ORIGINS.
 - Wallet operations have an audit ledger and promo redemption is transactional.
+- Ruble wallet balance and lifetime loyalty price tiers are implemented; report reservation/finalization/refund primitives are covered by unit tests.
+- Development-only virtual top-ups are disabled by default and restricted to the configured admin account.
 - Vehicle history and favorites are currently stored locally on the device.
 - The report warns when important data sources are not connected.
 
@@ -21,8 +23,8 @@ This project is still in development. Do not expose the current API publicly or 
 5. **Transport security:** deploy only behind HTTPS; configure secure proxy headers and trusted hosts.
 6. **Database operations:** use managed persistent storage, automated backups, restore tests, migrations and monitoring. The current SQLite setup is suitable only for early development/small deployments.
 7. **Privacy and legal:** publish a privacy policy, terms, data-retention schedule and user-data deletion procedure. Explain which vehicle and account data are stored.
-8. **Payments:** integrate a payment provider with verified webhooks, idempotency and refund handling before selling check packages.
-9. **Paid report flow:** authenticate /check-car, reserve a credit atomically, call the data provider, and either finalize the charge or return the credit on a technical failure. This is not implemented yet.
+8. **Payments:** integrate a payment provider with verified webhooks, idempotency and refund handling before accepting real wallet top-ups. The current test top-up endpoint only creates virtual development credits.
+9. **Paid report flow:** integrate the internal reserve/finalize/refund wallet primitives into a dedicated authenticated full-report endpoint after a real data provider is connected. The current `/check-car` endpoint remains a free short report and does not charge users.
 10. **Data providers:** connect and validate Russian-market sources. A VIN decoder alone is not a full vehicle-history check.
 11. **Testing:** add automated backend and Flutter tests, run static analysis, build Android and iOS release artifacts, and test printing/sharing on real devices.
 
