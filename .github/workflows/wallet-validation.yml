@@ -16,8 +16,12 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Install backend dependencies
+        run: python -m pip install -r backend/requirements.txt
       - name: Test wallet pricing and charging
         run: python -m unittest backend.test_wallet
+      - name: Smoke-test FastAPI application import
+        run: python -c "from backend.main import app; assert app.title == 'AutoCheck API'; print('FastAPI import OK')"
 
   flutter-build:
     runs-on: ubuntu-latest
