@@ -16,7 +16,7 @@ py -m uvicorn backend.main:app --reload
 
 The API is available at `http://127.0.0.1:8000`; interactive API documentation is at `http://127.0.0.1:8000/docs`.
 
-For the existing local Flutter setup, the Android emulator uses `http://10.0.2.2:8000`. A physical Android phone must use the computer's LAN IP, passed with `--dart-define=API_BASE_URL=http://192.168.x.x:8000`.
+For the existing local Flutter setup, the Android emulator uses `http://10.0.2.2:8000`; Windows/macOS/Linux and web use `http://127.0.0.1:8000`. To test from a physical phone, start the backend with `py -m uvicorn backend.main:app --reload --host 0.0.0.0`, then pass the computer's LAN IP with `--dart-define=API_BASE_URL=http://192.168.x.x:8000`. Allow port 8000 through the local firewall only on your trusted private network.
 
 ## Wallet pricing
 
