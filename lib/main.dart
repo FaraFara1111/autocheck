@@ -1485,8 +1485,9 @@ class ReportScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 10),
                   const Text(
-                    'Скоро доступно',
-                    style: TextStyle(color: Colors.blue),
+                    'Источники истории пока не подключены. Оплата и списание средств не выполняются.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: Colors.orangeAccent, fontSize: 12),
                   ),
                 ],
               ),
