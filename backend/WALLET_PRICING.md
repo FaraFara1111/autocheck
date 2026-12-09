@@ -27,7 +27,7 @@ The counter is lifetime-based and is not reset when the user spends their wallet
 
 The backend wallet exposes three internal server-side operations:
 
-1. `reserve_report_charge(account_id, report_id)` — call before contacting the report provider. It reserves a gift check, prepaid check or the current ruble price. Only one paid report may be in flight per account, so loyalty tiers remain deterministic.
+1. `reserve_report_charge(account_id, report_id)` — call before contacting the report provider. It reserves a gift check, prepaid check or the current ruble price. Only one paid report may be in flight per account, so loyalty tiers remain deterministic. A reservation still pending after 15 minutes is automatically refunded before a new report is reserved.
 2. `finalize_report_charge(account_id, report_id)` — call only after the provider returned a valid full report and the backend assembled it successfully.
 3. `refund_report_reservation(account_id, report_id, reason)` — call on provider failure, timeout or report assembly failure to restore the reserved money/check.
 
