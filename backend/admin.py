@@ -5,10 +5,10 @@ from datetime import datetime, timezone
 from typing import Any
 
 try:
-    from .wallet import _connect, initialize_wallet_storage, create_promo_code
+    from .wallet import _connect, initialize_wallet_storage, create_promo_code, admin_adjust_user_money
     from .auth import initialize_auth_storage
 except ImportError:
-    from wallet import _connect, initialize_wallet_storage, create_promo_code
+    from wallet import _connect, initialize_wallet_storage, create_promo_code, admin_adjust_user_money
     from auth import initialize_auth_storage
 
 
@@ -20,6 +20,8 @@ def get_admin_overview() -> dict[str, Any]:
         gifts = db.execute("SELECT COALESCE(SUM(gift_checks), 0) AS n FROM wallets").fetchone()["n"]
         promo_count = db.execute("SELECT COUNT(*) AS n FROM promo_codes WHERE active = 1").fetchone()["n"]
         ledger_count = db.execute("SELECT COUNT(*) AS n FROM wallet_ledger").fetchone()["n"]
+        ruble_balance = db.execute("SELECT COALESCE(SUM(balance_rub), 0) AS n FROM wallets").fetchone()["n"]
+        paid_reports = db.execute("SELECT COALESCE(SUM(paid_report_count), 0) AS n FROM wallets").fetchone()["n"]
         recent = db.execute(
             """SELECT l.entry_type, l.amount, l.description, l.created_at, a.email
                FROM wallet_ledger l LEFT JOIN accounts a ON a.account_id = l.account_id
@@ -31,6 +33,8 @@ def get_admin_overview() -> dict[str, Any]:
         "gift_checks_available": gifts,
         "active_promocodes": promo_count,
         "wallet_operations": ledger_count,
+        "ruble_balance_total": ruble_balance,
+        "successful_paid_reports": paid_reports,
         "recent_operations": [dict(row) for row in recent],
     }
 
@@ -45,6 +49,8 @@ def list_users(limit: int = 100, offset: int = 0) -> dict[str, Any]:
             """SELECT a.account_id, a.email, a.created_at,
                       COALESCE(w.paid_checks, 0) AS paid_checks,
                       COALESCE(w.gift_checks, 0) AS gift_checks,
+                      COALESCE(w.balance_rub, 0) AS balance_rub,
+                      COALESCE(w.paid_report_count, 0) AS paid_report_count,
                       (SELECT COUNT(*) FROM wallet_ledger l WHERE l.account_id=a.account_id) AS operations
                FROM accounts a LEFT JOIN wallets w ON w.account_id=a.account_id
                ORDER BY a.created_at DESC LIMIT ? OFFSET ?""",
@@ -125,3 +131,15 @@ def admin_create_promo(*, code: str, gift_checks: int, max_activations: int | No
         expires_at=expires_at,
         label=label,
     )
+
+
+
+def adjust_user_money(*, email: str, delta_rub: int, reason: str) -> dict[str, Any]:
+    normalized_email = email.strip().lower()
+    initialize_auth_storage()
+    with _connect() as db:
+        account = db.execute("SELECT account_id, email FROM accounts WHERE email = ? COLLATE NOCASE", (normalized_email,)).fetchone()
+    if account is None:
+        raise ValueError("Пользователь не найден")
+    result = admin_adjust_user_money(account_id=account["account_id"], delta_rub=delta_rub, reason=reason)
+    return {"email": account["email"], **result}
