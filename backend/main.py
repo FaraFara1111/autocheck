@@ -239,12 +239,12 @@ def wallet_history(account=Depends(current_account)):
 
 
 @app.post("/wallet/test-topup")
-def wallet_test_topup(request: TestTopUpRequest, account=Depends(current_account)):
+def wallet_test_topup(request: TestTopUpRequest, admin=Depends(require_admin)):
     if os.getenv("AUTOCHECK_ENABLE_TEST_TOPUPS", "").strip() != "1":
         raise HTTPException(status_code=404, detail="Тестовое пополнение отключено")
     try:
         return apply_test_topup(
-            account_id=account["account_id"],
+            account_id=admin["account_id"],
             amount_rub=request.amount_rub,
             request_id=request.request_id,
         )
@@ -262,7 +262,11 @@ def wallet_pricing(account=Depends(current_account)):
         "next_report_price_rub": balance["next_report_price_rub"],
         "discount_rub": balance["discount_rub"],
         "tier": balance["tier"],
-        "test_topups_enabled": os.getenv("AUTOCHECK_ENABLE_TEST_TOPUPS", "").strip() == "1",
+        "test_topups_enabled": (
+            os.getenv("AUTOCHECK_ENABLE_TEST_TOPUPS", "").strip() == "1"
+            and bool(os.getenv("AUTOCHECK_ADMIN_EMAIL", "").strip())
+            and account["email"].strip().lower() == os.getenv("AUTOCHECK_ADMIN_EMAIL", "").strip().lower()
+        ),
         "real_payments_enabled": False,
         "pricing": [
             {"from_report": 1, "to_report": 1, "price_rub": 200, "tier": "Новый клиент"},
