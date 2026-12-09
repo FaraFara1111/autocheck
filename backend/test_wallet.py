@@ -114,6 +114,12 @@ class WalletPricingTests(unittest.TestCase):
         with wallet._connect() as db:
             db.executescript(
                 """
+                DROP TABLE IF EXISTS wallet_test_topups;
+                DROP TABLE IF EXISTS wallet_report_charges;
+                DROP TABLE IF EXISTS promo_redemptions;
+                DROP TABLE IF EXISTS promo_codes;
+                DROP TABLE IF EXISTS wallet_ledger;
+                DROP TABLE IF EXISTS wallets;
                 CREATE TABLE wallets (
                     account_id TEXT PRIMARY KEY,
                     paid_checks INTEGER NOT NULL DEFAULT 0,
