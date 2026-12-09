@@ -67,7 +67,17 @@ class _AuthGateState extends State<AuthGate> {
       _loading = true;
       _error = null;
     });
-    final token = await AuthApi.readToken();
+    String? token;
+    try {
+      token = await AuthApi.readToken();
+    } catch (error) {
+      if (mounted) setState(() {
+        _signedIn = false;
+        _loading = false;
+        _error = 'Не удалось прочитать сохранённую сессию: $error';
+      });
+      return;
+    }
     if (token == null || token.isEmpty) {
       if (mounted) setState(() {
         _signedIn = false;
