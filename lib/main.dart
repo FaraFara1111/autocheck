@@ -634,9 +634,13 @@ class _AccountScreenState extends State<AccountScreen> {
                             ),
                             title: Text(entry['description']?.toString() ?? 'Операция'),
                             subtitle: Text(dateText),
-                            trailing: Text(amountRub != 0
-                                ? '${amountRub > 0 ? '+' : ''}$amountRub ₽'
-                                : '${amount > 0 ? '+' : ''}$amount провер.'),
+                            trailing: Text(
+                              amountRub != 0
+                                  ? '${amountRub > 0 ? '+' : ''}$amountRub ₽'
+                                  : amount != 0
+                                      ? '${amount > 0 ? '+' : ''}$amount провер.'
+                                      : (entry['entry_type'] == 'report_charge_completed' ? 'Готово' : ''),
+                            ),
                           ),
                         );
                       }),
