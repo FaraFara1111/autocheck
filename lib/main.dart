@@ -362,18 +362,59 @@ class _AccountScreenState extends State<AccountScreen> {
   }
 
   Future<void> _showTopUpInfo() async {
-    await showDialog<void>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Пополнение баланса'),
-        content: const Text(
-          'Баланс AutoCheck будет пополняться в рублях. Приём платежей появится после подключения платёжного провайдера. Сейчас приложение не принимает и не списывает реальные деньги.',
+    if (_pricing['test_topups_enabled'] != true) {
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Пополнение баланса'),
+          content: const Text(
+            'Реальные платежи пока не подключены. Сейчас приложение не принимает деньги. Для тестирования можно включить безопасный тестовый режим на сервере.',
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Понятно')),
+          ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Понятно')),
+      );
+      return;
+    }
+
+    final amount = await showDialog<int>(
+      context: context,
+      builder: (dialogContext) => SimpleDialog(
+        title: const Text('Тестовое пополнение'),
+        children: [
+          const Padding(
+            padding: EdgeInsets.fromLTRB(24, 0, 24, 8),
+            child: Text('Это виртуальные средства для проверки приложения. Реальные деньги не списываются.'),
+          ),
+          for (final value in [100, 300, 500, 1000, 2000])
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(dialogContext, value),
+              child: Text('Пополнить на $value ₽'),
+            ),
         ],
       ),
     );
+    if (amount == null) return;
+
+    try {
+      await AuthApi.testTopUp(
+        amountRub: amount,
+        requestId: DateTime.now().microsecondsSinceEpoch.toString(),
+      );
+      await _loadAccount();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Тестовый баланс пополнен на $amount ₽')),
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(error.toString())),
+        );
+      }
+    }
   }
 
   Future<void> _logout() async {
@@ -466,9 +507,46 @@ class _AccountScreenState extends State<AccountScreen> {
                               child: FilledButton.icon(
                                 onPressed: _showTopUpInfo,
                                 icon: const Icon(Icons.add_card),
-                                label: const Text('Пополнить баланс'),
+                                label: Text(_pricing['test_topups_enabled'] == true ? 'Тестовое пополнение' : 'Пополнить баланс'),
                               ),
                             ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text('Персональные скидки', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+                            const SizedBox(height: 6),
+                            Text(
+                              'Успешных платных отчётов: ${_pricing['successful_paid_reports'] ?? balance['successful_paid_reports'] ?? 0}. Следующий отчёт №${_pricing['next_report_number'] ?? balance['next_report_number'] ?? 1}.',
+                              style: const TextStyle(color: Colors.white70, fontSize: 12),
+                            ),
+                            const SizedBox(height: 10),
+                            ...((_pricing['pricing'] is List) ? (_pricing['pricing'] as List) : const [])
+                                .whereType<Map>()
+                                .map((tier) {
+                              final from = tier['from_report'] ?? 1;
+                              final to = tier['to_report'];
+                              final price = tier['price_rub'] ?? 0;
+                              final range = to == null ? 'С $from-го отчёта' : (from == to ? 'Отчёт №$from' : 'Отчёты №$from–$to');
+                              final current = (_pricing['next_report_number'] as num?)?.toInt() ?? 1;
+                              final active = current >= (from as num).toInt() && (to == null || current <= (to as num).toInt());
+                              return Padding(
+                                padding: const EdgeInsets.symmetric(vertical: 4),
+                                child: Row(
+                                  children: [
+                                    Expanded(child: Text(range, style: TextStyle(color: active ? Colors.lightBlueAccent : Colors.white70, fontWeight: active ? FontWeight.bold : FontWeight.normal))),
+                                    Text('$price ₽', style: TextStyle(fontWeight: FontWeight.bold, color: active ? Colors.lightBlueAccent : Colors.white)),
+                                  ],
+                                ),
+                              );
+                            }),
                           ],
                         ),
                       ),
