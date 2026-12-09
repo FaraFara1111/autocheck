@@ -83,6 +83,15 @@ def initialize_wallet_storage() -> None:
                 created_at TEXT NOT NULL,
                 UNIQUE(account_id, report_id)
             );
+
+            CREATE TABLE IF NOT EXISTS wallet_test_topups (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                account_id TEXT NOT NULL,
+                request_id TEXT NOT NULL,
+                amount_rub INTEGER NOT NULL CHECK (amount_rub > 0),
+                created_at TEXT NOT NULL,
+                UNIQUE(account_id, request_id)
+            );
             """
         )
         # Safe, additive migrations for databases created by earlier app versions.
@@ -440,6 +449,61 @@ def admin_adjust_user_money(*, account_id: str, delta_rub: int, reason: str) -> 
         db.commit()
     return {"success": True, "balance_rub": updated, "delta_rub": delta_rub}
 
+
+
+def apply_test_topup(*, account_id: str, amount_rub: int, request_id: str) -> dict[str, Any]:
+    """Credit a development-only test top-up. The API must gate this by an env flag."""
+    if type(amount_rub) is not int or amount_rub not in {100, 300, 500, 1000, 2000}:
+        raise ValueError("Недопустимая сумма тестового пополнения")
+    clean_request_id = str(request_id).strip()
+    if not clean_request_id or len(clean_request_id) > 128:
+        raise ValueError("Некорректный идентификатор операции")
+    now = datetime.now(timezone.utc).isoformat()
+    initialize_wallet_storage()
+    with _connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        existing = db.execute(
+            "SELECT amount_rub FROM wallet_test_topups WHERE account_id=? AND request_id=?",
+            (account_id, clean_request_id),
+        ).fetchone()
+        if existing:
+            db.commit()
+            return {
+                "success": True,
+                "already_applied": True,
+                "credited_rub": existing["amount_rub"],
+                "balance": get_wallet_balance(account_id=account_id),
+            }
+
+        db.execute(
+            """INSERT INTO wallets (account_id, updated_at) VALUES (?, ?)
+               ON CONFLICT(account_id) DO NOTHING""",
+            (account_id, now),
+        )
+        db.execute(
+            """UPDATE wallets SET balance_rub=balance_rub+?, updated_at=?
+               WHERE account_id=?""",
+            (amount_rub, now, account_id),
+        )
+        db.execute(
+            """INSERT INTO wallet_test_topups
+               (account_id, request_id, amount_rub, created_at)
+               VALUES (?, ?, ?, ?)""",
+            (account_id, clean_request_id, amount_rub, now),
+        )
+        db.execute(
+            """INSERT INTO wallet_ledger
+               (account_id, entry_type, amount, amount_rub, description, created_at)
+               VALUES (?, 'test_topup', 0, ?, 'Тестовое пополнение (без реального платежа)', ?)""",
+            (account_id, amount_rub, now),
+        )
+        db.commit()
+    return {
+        "success": True,
+        "already_applied": False,
+        "credited_rub": amount_rub,
+        "balance": get_wallet_balance(account_id=account_id),
+    }
 
 def get_wallet_ledger(*, account_id: str, limit: int = 50) -> list[dict[str, Any]]:
     """Return recent balance changes for an authenticated account."""
