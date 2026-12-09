@@ -82,6 +82,62 @@ class WalletPricingTests(unittest.TestCase):
         self.assertEqual(result["balance"]["balance_rub"], 500)
         self.assertEqual(result["balance"]["successful_paid_reports"], 0)
 
+    def test_test_topup_is_idempotent_and_records_ledger(self):
+        first = wallet.apply_test_topup(
+            account_id="user-4",
+            amount_rub=500,
+            request_id="topup-request-0001",
+        )
+        retry = wallet.apply_test_topup(
+            account_id="user-4",
+            amount_rub=500,
+            request_id="topup-request-0001",
+        )
+        self.assertFalse(first["already_applied"])
+        self.assertTrue(retry["already_applied"])
+        self.assertEqual(first["credited_rub"], 500)
+        self.assertEqual(retry["credited_rub"], 500)
+        self.assertEqual(retry["balance"]["balance_rub"], 500)
+        ledger = wallet.get_wallet_ledger(account_id="user-4")
+        self.assertEqual(len(ledger), 1)
+        self.assertEqual(ledger[0]["amount_rub"], 500)
+
+    def test_test_topup_rejects_unapproved_amounts(self):
+        with self.assertRaisesRegex(ValueError, "Недопустимая сумма"):
+            wallet.apply_test_topup(
+                account_id="user-5",
+                amount_rub=250,
+                request_id="topup-request-0002",
+            )
+
+    def test_legacy_wallet_schema_is_migrated(self):
+        with wallet._connect() as db:
+            db.executescript(
+                """
+                CREATE TABLE wallets (
+                    account_id TEXT PRIMARY KEY,
+                    paid_checks INTEGER NOT NULL DEFAULT 0,
+                    gift_checks INTEGER NOT NULL DEFAULT 0,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE TABLE wallet_ledger (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    account_id TEXT NOT NULL,
+                    entry_type TEXT NOT NULL,
+                    amount INTEGER NOT NULL,
+                    description TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+                """
+            )
+        wallet.initialize_wallet_storage()
+        with wallet._connect() as db:
+            wallet_columns = {row[1] for row in db.execute("PRAGMA table_info(wallets)")}
+            ledger_columns = {row[1] for row in db.execute("PRAGMA table_info(wallet_ledger)")}
+        self.assertIn("balance_rub", wallet_columns)
+        self.assertIn("paid_report_count", wallet_columns)
+        self.assertIn("amount_rub", ledger_columns)
+
     def test_insufficient_balance_does_not_record_a_charge(self):
         with self.assertRaisesRegex(ValueError, "Недостаточно средств"):
             wallet.charge_successful_report(
