@@ -321,10 +321,47 @@ def reserve_report_charge(*, account_id: str, report_id: str) -> dict[str, Any]:
     clean_report_id = str(report_id).strip()
     if not clean_report_id or len(clean_report_id) > 160:
         raise ValueError("Некорректный идентификатор отчёта")
-    now = datetime.now(timezone.utc).isoformat()
+    now_dt = datetime.now(timezone.utc)
+    now = now_dt.isoformat()
+    stale_before = (now_dt - timedelta(minutes=15)).isoformat()
     initialize_wallet_storage()
     with _connect() as db:
         db.execute("BEGIN IMMEDIATE")
+        stale_reservations = db.execute(
+            """SELECT report_id, source, charged_rub FROM wallet_report_charges
+               WHERE account_id=? AND status='reserved' AND created_at < ?""",
+            (account_id, stale_before),
+        ).fetchall()
+        for stale in stale_reservations:
+            if stale["source"] == "gift_check":
+                db.execute(
+                    "UPDATE wallets SET gift_checks=gift_checks+1, updated_at=? WHERE account_id=?",
+                    (now, account_id),
+                )
+                ledger_amount, ledger_rub, entry_type = 1, 0, "gift_report_refunded"
+            elif stale["source"] == "prepaid_check":
+                db.execute(
+                    "UPDATE wallets SET paid_checks=paid_checks+1, updated_at=? WHERE account_id=?",
+                    (now, account_id),
+                )
+                ledger_amount, ledger_rub, entry_type = 1, 0, "prepaid_report_refunded"
+            else:
+                db.execute(
+                    "UPDATE wallets SET balance_rub=balance_rub+?, updated_at=? WHERE account_id=?",
+                    (stale["charged_rub"], now, account_id),
+                )
+                ledger_amount, ledger_rub, entry_type = 0, stale["charged_rub"], "report_payment_refunded"
+            db.execute(
+                "UPDATE wallet_report_charges SET status='refunded' WHERE account_id=? AND report_id=?",
+                (account_id, stale["report_id"]),
+            )
+            db.execute(
+                """INSERT INTO wallet_ledger
+                   (account_id, entry_type, amount, amount_rub, description, created_at)
+                   VALUES (?, ?, ?, ?, 'Автоматический возврат: время формирования отчёта истекло', ?)""",
+                (account_id, entry_type, ledger_amount, ledger_rub, now),
+            )
+
         existing = db.execute(
             """SELECT source, charged_rub, report_number, status
                FROM wallet_report_charges WHERE account_id=? AND report_id=?""",
