@@ -1,6 +1,14 @@
 import os
 import re
 import time
+from pathlib import Path
+
+try:
+    from dotenv import load_dotenv
+    load_dotenv(Path(__file__).with_name(".env"))
+except ImportError:
+    # Environment variables can also be supplied directly by the host.
+    pass
 from datetime import datetime
 from collections import defaultdict, deque
 
@@ -14,20 +22,20 @@ try:
     from .report import build_empty_report
     from .vin_decoder import decode_vin_with_nhtsa
     from .auth import login_account, register_account, resolve_session, revoke_session
-    from .wallet import get_wallet_balance, get_wallet_ledger, redeem_promo_code
-    from .admin import get_admin_overview, list_users, adjust_user_wallet, admin_create_promo
+    from .wallet import get_wallet_balance, get_wallet_ledger, redeem_promo_code, get_report_price, get_report_price_table, apply_test_topup
+    from .admin import get_admin_overview, list_users, adjust_user_wallet, admin_create_promo, adjust_user_money
 except ImportError:
     # Also supports running Uvicorn from inside the backend folder.
     from report import build_empty_report
     from vin_decoder import decode_vin_with_nhtsa
     from auth import login_account, register_account, resolve_session, revoke_session
-    from wallet import get_wallet_balance, get_wallet_ledger, redeem_promo_code
-    from admin import get_admin_overview, list_users, adjust_user_wallet, admin_create_promo
+    from wallet import get_wallet_balance, get_wallet_ledger, redeem_promo_code, get_report_price, apply_test_topup
+    from admin import get_admin_overview, list_users, adjust_user_wallet, admin_create_promo, adjust_user_money
 
 app = FastAPI(
     title="AutoCheck API",
     description="Система проверки автомобилей",
-    version="1.5.0",
+    version="1.6.0",
 )
 
 # For production set AUTOCHECK_ALLOWED_ORIGINS to a comma-separated
@@ -109,6 +117,17 @@ class AdminPromoRequest(BaseModel):
     max_activations: int | None = None
     expires_at: str | None = None
     label: str | None = None
+
+
+class AdminMoneyAdjustment(BaseModel):
+    email: str
+    delta_rub: int
+    reason: str
+
+
+class TestTopUpRequest(BaseModel):
+    amount_rub: int
+    request_id: str
 
 
 class CarRequest(BaseModel):
@@ -227,6 +246,40 @@ def wallet_history(account=Depends(current_account)):
     return {"items": get_wallet_ledger(account_id=account["account_id"])}
 
 
+@app.post("/wallet/test-topup")
+def wallet_test_topup(request: TestTopUpRequest, admin=Depends(require_admin)):
+    if os.getenv("AUTOCHECK_ENABLE_TEST_TOPUPS", "").strip() != "1":
+        raise HTTPException(status_code=404, detail="Тестовое пополнение отключено")
+    try:
+        return apply_test_topup(
+            account_id=admin["account_id"],
+            amount_rub=request.amount_rub,
+            request_id=request.request_id,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+
+@app.get("/wallet/pricing")
+def wallet_pricing(account=Depends(current_account)):
+    balance = get_wallet_balance(account_id=account["account_id"])
+    return {
+        "balance_rub": balance["balance_rub"],
+        "successful_paid_reports": balance["successful_paid_reports"],
+        "next_report_number": balance["next_report_number"],
+        "next_report_price_rub": balance["next_report_price_rub"],
+        "discount_rub": balance["discount_rub"],
+        "tier": balance["tier"],
+        "test_topups_enabled": (
+            os.getenv("AUTOCHECK_ENABLE_TEST_TOPUPS", "").strip() == "1"
+            and bool(os.getenv("AUTOCHECK_ADMIN_EMAIL", "").strip())
+            and account["email"].strip().lower() == os.getenv("AUTOCHECK_ADMIN_EMAIL", "").strip().lower()
+        ),
+        "real_payments_enabled": False,
+        "pricing": get_report_price_table(),
+    }
+
+
 @app.get("/admin/overview")
 def admin_overview(admin=Depends(require_admin)):
     return get_admin_overview()
@@ -250,6 +303,18 @@ def admin_wallet_adjustment(request: AdminWalletAdjustment, admin=Depends(requir
         raise HTTPException(status_code=400, detail=str(error)) from error
 
 
+@app.post("/admin/wallet/adjust-money")
+def admin_wallet_money_adjustment(request: AdminMoneyAdjustment, admin=Depends(require_admin)):
+    try:
+        return adjust_user_money(
+            email=request.email,
+            delta_rub=request.delta_rub,
+            reason=request.reason,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+
 @app.post("/admin/promocodes")
 def admin_promocode_create(request: AdminPromoRequest, admin=Depends(require_admin)):
     try:
@@ -266,7 +331,8 @@ def admin_promocode_create(request: AdminPromoRequest, admin=Depends(require_adm
 
 
 @app.post("/check-car")
-def check_car(car: CarRequest):
+def check_car(car: CarRequest, http_request: Request):
+    enforce_rate_limit(http_request, action="check-car", limit=20, window_seconds=60)
     vin_result = decode_vin_with_nhtsa(car.vin) if car.vin else None
     vehicle = (
         vin_result.get("data")

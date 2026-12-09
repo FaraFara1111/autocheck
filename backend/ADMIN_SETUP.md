@@ -19,6 +19,7 @@ All endpoints require the normal bearer token of the owner account:
 - `GET /admin/overview` — user and wallet statistics plus recent ledger operations.
 - `GET /admin/users` — paginated user list and check balances.
 - `POST /admin/wallet/adjust` — manually add or subtract paid/gift checks. Requires email, bucket (`paid_checks` or `gift_checks`), integer delta, and reason.
+- `POST /admin/wallet/adjust-money` — manually add or subtract virtual rubles for support/testing. Requires email, integer `delta_rub`, and reason. This does not collect a payment and must not be used to confirm customer purchases.
 - `POST /admin/promocodes` — create a promo code with gifted checks and optional activation limit / expiry.
 
 The Flutter account screen displays the admin panel entry only when `GET /auth/me` returns `is_admin: true`. The server independently checks every admin request; hiding the screen is not the security boundary.

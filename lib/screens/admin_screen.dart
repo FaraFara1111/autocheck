@@ -100,6 +100,54 @@ class _AdminScreenState extends State<AdminScreen> {
     }
   }
 
+  Future<void> _adjustMoney(Map<String, dynamic> user) async {
+    final amount = TextEditingController(text: '500');
+    final reason = TextEditingController(text: 'Корректировка администратором');
+    final result = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Изменить рублёвый баланс'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(user['email']?.toString() ?? ''),
+            const SizedBox(height: 12),
+            TextField(
+              controller: amount,
+              keyboardType: const TextInputType.numberWithOptions(signed: true),
+              decoration: const InputDecoration(labelText: 'Сумма ₽ (+ начислить, − списать)'),
+            ),
+            TextField(
+              controller: reason,
+              decoration: const InputDecoration(labelText: 'Причина операции'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Отмена')),
+          ElevatedButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('Применить')),
+        ],
+      ),
+    );
+    if (result != true) return;
+    final value = int.tryParse(amount.text.trim());
+    if (value == null || value == 0) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Введите ненулевую сумму')));
+      return;
+    }
+    try {
+      await AuthApi.adminAdjustMoney(
+        email: user['email'].toString(),
+        deltaRub: value,
+        reason: reason.text.trim(),
+      );
+      await _load();
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Рублёвый баланс обновлён')));
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+    }
+  }
+
   Future<void> _createPromo() async {
     final code = TextEditingController();
     final count = TextEditingController(text: '1');
@@ -197,6 +245,8 @@ class _AdminScreenState extends State<AdminScreen> {
                       _metric('Подарочных проверок', data['gift_checks_available'], Icons.card_giftcard),
                       _metric('Активных промокодов', data['active_promocodes'], Icons.discount),
                       _metric('Операций по балансам', data['wallet_operations'], Icons.receipt_long),
+                      _metric('Денежный баланс пользователей, ₽', data['ruble_balance_total'], Icons.currency_ruble),
+                      _metric('Успешных платных отчётов', data['successful_paid_reports'], Icons.verified),
                       const SizedBox(height: 18),
                       SizedBox(height: 48, child: ElevatedButton.icon(
                         onPressed: _createPromo,
@@ -213,11 +263,21 @@ class _AdminScreenState extends State<AdminScreen> {
                           return Card(
                             child: ListTile(
                               title: Text(user['email']?.toString() ?? 'Без почты'),
-                              subtitle: Text('Куплено: ${user['paid_checks'] ?? 0} • Подарено: ${user['gift_checks'] ?? 0} • Всего: $total'),
-                              trailing: IconButton(
-                                tooltip: 'Изменить баланс',
-                                icon: const Icon(Icons.edit),
-                                onPressed: () => _adjustWallet(user),
+                              subtitle: Text('Рубли: ${user['balance_rub'] ?? 0} ₽ • Платных отчётов: ${user['paid_report_count'] ?? 0}\nКуплено проверок: ${user['paid_checks'] ?? 0} • Подарено: ${user['gift_checks'] ?? 0} • Всего: $total'),
+                              trailing: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  IconButton(
+                                    tooltip: 'Изменить рублёвый баланс',
+                                    icon: const Icon(Icons.currency_ruble),
+                                    onPressed: () => _adjustMoney(user),
+                                  ),
+                                  IconButton(
+                                    tooltip: 'Изменить проверки',
+                                    icon: const Icon(Icons.confirmation_number_outlined),
+                                    onPressed: () => _adjustWallet(user),
+                                  ),
+                                ],
                               ),
                             ),
                           );

@@ -67,7 +67,17 @@ class _AuthGateState extends State<AuthGate> {
       _loading = true;
       _error = null;
     });
-    final token = await AuthApi.readToken();
+    String? token;
+    try {
+      token = await AuthApi.readToken();
+    } catch (error) {
+      if (mounted) setState(() {
+        _signedIn = false;
+        _loading = false;
+        _error = 'Не удалось прочитать сохранённую сессию: $error';
+      });
+      return;
+    }
     if (token == null || token.isEmpty) {
       if (mounted) setState(() {
         _signedIn = false;
@@ -297,6 +307,7 @@ class AccountScreen extends StatefulWidget {
 class _AccountScreenState extends State<AccountScreen> {
   Map<String, dynamic>? _account;
   List<Map<String, dynamic>> _ledger = [];
+  Map<String, dynamic> _pricing = {};
   final _promoController = TextEditingController();
   String? _error;
   String? _promoMessage;
@@ -318,11 +329,18 @@ class _AccountScreenState extends State<AccountScreen> {
 
   Future<void> _loadAccount() async {
     try {
-      final data = await AuthApi.me();
-      final ledger = await AuthApi.walletHistory();
+      final results = await Future.wait([
+        AuthApi.me(),
+        AuthApi.walletHistory(),
+        AuthApi.walletPricing(),
+      ]);
+      final data = results[0] as Map<String, dynamic>;
+      final ledger = results[1] as List<Map<String, dynamic>>;
+      final pricing = results[2] as Map<String, dynamic>;
       if (mounted) setState(() {
         _account = data;
         _ledger = ledger;
+        _pricing = pricing;
         _error = null;
         _loading = false;
       });
@@ -353,6 +371,62 @@ class _AccountScreenState extends State<AccountScreen> {
     }
   }
 
+  Future<void> _showTopUpInfo() async {
+    if (_pricing['test_topups_enabled'] != true) {
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Пополнение баланса'),
+          content: const Text(
+            'Реальные платежи пока не подключены. Сейчас приложение не принимает деньги. Для тестирования можно включить безопасный тестовый режим на сервере.',
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Понятно')),
+          ],
+        ),
+      );
+      return;
+    }
+
+    final amount = await showDialog<int>(
+      context: context,
+      builder: (dialogContext) => SimpleDialog(
+        title: const Text('Тестовое пополнение'),
+        children: [
+          const Padding(
+            padding: EdgeInsets.fromLTRB(24, 0, 24, 8),
+            child: Text('Это виртуальные средства для проверки приложения. Реальные деньги не списываются.'),
+          ),
+          for (final value in [100, 300, 500, 1000, 2000])
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(dialogContext, value),
+              child: Text('Пополнить на $value ₽'),
+            ),
+        ],
+      ),
+    );
+    if (amount == null) return;
+
+    try {
+      await AuthApi.testTopUp(
+        amountRub: amount,
+        requestId: DateTime.now().microsecondsSinceEpoch.toString(),
+      );
+      await _loadAccount();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Тестовый баланс пополнен на $amount ₽')),
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(error.toString())),
+        );
+      }
+    }
+  }
+
   Future<void> _logout() async {
     setState(() => _loggingOut = true);
     try {
@@ -373,6 +447,10 @@ class _AccountScreenState extends State<AccountScreen> {
     final balance = _account?['balance'] is Map
         ? _account!['balance'] as Map
         : <String, dynamic>{};
+    final rubleBalance = (balance['balance_rub'] as num?)?.toInt() ?? 0;
+    final nextPrice = (_pricing['next_report_price_rub'] as num?)?.toInt() ??
+        (balance['next_report_price_rub'] as num?)?.toInt() ?? 200;
+    final customerTier = _pricing['tier']?.toString() ?? balance['tier']?.toString() ?? 'Новый клиент';
     return Scaffold(
       appBar: AppBar(title: const Text('Мой аккаунт')),
       body: _loading
@@ -420,6 +498,70 @@ class _AccountScreenState extends State<AccountScreen> {
                       ),
                       const SizedBox(height: 12),
                     ],
+                    Card(
+                      color: const Color(0xFF17243A),
+                      child: Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text('Денежный баланс', style: TextStyle(color: Colors.white70)),
+                            const SizedBox(height: 5),
+                            Text('$rubleBalance ₽', style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w800)),
+                            const SizedBox(height: 8),
+                            Text('Следующая полная проверка: $nextPrice ₽', style: const TextStyle(color: Colors.lightBlueAccent)),
+                            Text('Статус: $customerTier', style: const TextStyle(color: Colors.white60, fontSize: 12)),
+                            const SizedBox(height: 12),
+                            SizedBox(
+                              width: double.infinity,
+                              child: FilledButton.icon(
+                                onPressed: _showTopUpInfo,
+                                icon: const Icon(Icons.add_card),
+                                label: Text(_pricing['test_topups_enabled'] == true ? 'Тестовое пополнение' : 'Пополнить баланс'),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text('Персональные скидки', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+                            const SizedBox(height: 6),
+                            Text(
+                              "Успешных платных отчётов: ${_pricing['successful_paid_reports'] ?? balance['successful_paid_reports'] ?? 0}. Следующий отчёт №${_pricing['next_report_number'] ?? balance['next_report_number'] ?? 1}.",
+                              style: const TextStyle(color: Colors.white70, fontSize: 12),
+                            ),
+                            const SizedBox(height: 10),
+                            ...((_pricing['pricing'] is List) ? (_pricing['pricing'] as List) : const [])
+                                .whereType<Map>()
+                                .map((tier) {
+                              final from = tier['from_report'] ?? 1;
+                              final to = tier['to_report'];
+                              final price = tier['price_rub'] ?? 0;
+                              final range = to == null ? 'С $from-го отчёта' : (from == to ? 'Отчёт №$from' : 'Отчёты №$from–$to');
+                              final current = (_pricing['next_report_number'] as num?)?.toInt() ?? 1;
+                              final active = current >= (from as num).toInt() && (to == null || current <= (to as num).toInt());
+                              return Padding(
+                                padding: const EdgeInsets.symmetric(vertical: 4),
+                                child: Row(
+                                  children: [
+                                    Expanded(child: Text(range, style: TextStyle(color: active ? Colors.lightBlueAccent : Colors.white70, fontWeight: active ? FontWeight.bold : FontWeight.normal))),
+                                    Text('$price ₽', style: TextStyle(fontWeight: FontWeight.bold, color: active ? Colors.lightBlueAccent : Colors.white)),
+                                  ],
+                                ),
+                              );
+                            }),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
                     Card(
                       child: ListTile(
                         leading: const Icon(Icons.confirmation_number, color: Colors.blue),
@@ -479,6 +621,7 @@ class _AccountScreenState extends State<AccountScreen> {
                     else
                       ..._ledger.map((entry) {
                         final amount = entry['amount'] is num ? (entry['amount'] as num).toInt() : 0;
+                        final amountRub = entry['amount_rub'] is num ? (entry['amount_rub'] as num).toInt() : 0;
                         final date = DateTime.tryParse(entry['created_at']?.toString() ?? '');
                         final dateText = date == null
                             ? ''
@@ -486,12 +629,18 @@ class _AccountScreenState extends State<AccountScreen> {
                         return Card(
                           child: ListTile(
                             leading: Icon(
-                              amount >= 0 ? Icons.add_circle_outline : Icons.remove_circle_outline,
-                              color: amount >= 0 ? Colors.greenAccent : Colors.orangeAccent,
+                              (amountRub != 0 ? amountRub : amount) >= 0 ? Icons.add_circle_outline : Icons.remove_circle_outline,
+                              color: (amountRub != 0 ? amountRub : amount) >= 0 ? Colors.greenAccent : Colors.orangeAccent,
                             ),
                             title: Text(entry['description']?.toString() ?? 'Операция'),
                             subtitle: Text(dateText),
-                            trailing: Text(amount > 0 ? '+$amount' : '$amount'),
+                            trailing: Text(
+                              amountRub != 0
+                                  ? '${amountRub > 0 ? '+' : ''}$amountRub ₽'
+                                  : amount != 0
+                                      ? '${amount > 0 ? '+' : ''}$amount провер.'
+                                      : (entry['entry_type'] == 'report_charge_completed' ? 'Готово' : ''),
+                            ),
                           ),
                         );
                       }),
@@ -744,8 +893,8 @@ class _HomeScreenState extends State<HomeScreen> {
         const SizedBox(height: 10),
         _ActionCard(
           icon: Icons.workspace_premium_outlined,
-          title: 'Выгодные пакеты проверок',
-          subtitle: '10 проверок по более выгодной цене',
+          title: 'Скидки на проверки',
+          subtitle: 'Чем больше проверок — тем ниже цена',
           trailing: const Icon(Icons.chevron_right, color: Colors.white54),
           onTap: _openPackages,
         ),
@@ -858,9 +1007,9 @@ class _PackagesSheet extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Text('Пакеты проверок', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
+            const Text('Скидки AutoCheck', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
             const SizedBox(height: 8),
-            const Text('Планируем сделать пакет из 10 проверок выгоднее, чем покупка каждой проверки отдельно.', style: TextStyle(color: Colors.white70)),
+            const Text('Стоимость каждой следующей полной проверки уменьшается. Уровень скидки сохраняется за аккаунтом навсегда.', style: TextStyle(color: Colors.white70)),
             const SizedBox(height: 18),
             Container(
               padding: const EdgeInsets.all(17),
@@ -877,18 +1026,18 @@ class _PackagesSheet extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('Пакет «10 проверок»', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+                        Text('Ваша цена за полный отчёт', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
                         SizedBox(height: 4),
-                        Text('Специальная цена за одну проверку', style: TextStyle(color: Colors.white70, fontSize: 12)),
+                        Text('200 ₽ → 180 ₽ → 170 ₽ → 160 ₽ → 150 ₽', style: TextStyle(color: Colors.white70, fontSize: 12)),
                       ],
                     ),
                   ),
-                  Text('Скоро', style: TextStyle(color: Color(0xFF60A5FA), fontWeight: FontWeight.bold)),
+                  Text('VIP от 20', style: TextStyle(color: Color(0xFF60A5FA), fontWeight: FontWeight.bold)),
                 ],
               ),
             ),
             const SizedBox(height: 14),
-            const Text('Покупка станет доступна после подключения платёжной системы. Сейчас мы не списываем деньги и не принимаем оплату в приложении.', style: TextStyle(color: Colors.white54, fontSize: 12)),
+            const Text('Первая проверка — 200 ₽; 2–4-я — 180 ₽; 5–9-я — 170 ₽; 10–19-я — 160 ₽; с 20-й — 150 ₽. Пополнение кошелька появится после подключения платёжной системы.', style: TextStyle(color: Colors.white54, fontSize: 12)),
             const SizedBox(height: 18),
             FilledButton(onPressed: () => Navigator.pop(context), child: const Text('Понятно')),
           ],
@@ -1326,16 +1475,23 @@ class ReportScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 15),
                   const Text(
-                    '299 ₽',
+                    'От 150 ₽',
                     style: TextStyle(
                       fontSize: 28,
                       fontWeight: FontWeight.bold,
                     ),
                   ),
+                  const SizedBox(height: 4),
+                  const Text(
+                    'Первая проверка — 200 ₽. Далее цена снижается до 150 ₽ в зависимости от количества успешных платных отчётов.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: Colors.white70, fontSize: 12),
+                  ),
                   const SizedBox(height: 10),
                   const Text(
-                    'Скоро доступно',
-                    style: TextStyle(color: Colors.blue),
+                    'Источники истории пока не подключены. Оплата и списание средств не выполняются.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: Colors.orangeAccent, fontSize: 12),
                   ),
                 ],
               ),
