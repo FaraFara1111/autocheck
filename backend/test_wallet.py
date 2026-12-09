@@ -82,6 +82,70 @@ class WalletPricingTests(unittest.TestCase):
         self.assertEqual(result["balance"]["balance_rub"], 500)
         self.assertEqual(result["balance"]["successful_paid_reports"], 0)
 
+    def test_report_reservation_refunds_on_provider_failure(self):
+        wallet.admin_adjust_user_money(
+            account_id="user-reserve",
+            delta_rub=500,
+            reason="test top-up",
+        )
+        reserved = wallet.reserve_report_charge(
+            account_id="user-reserve",
+            report_id="report-attempt-1",
+        )
+        self.assertEqual(reserved["charged_rub"], 200)
+        self.assertEqual(reserved["balance"]["balance_rub"], 300)
+        self.assertEqual(reserved["balance"]["successful_paid_reports"], 0)
+
+        with self.assertRaisesRegex(ValueError, "уже формируется"):
+            wallet.reserve_report_charge(
+                account_id="user-reserve",
+                report_id="report-attempt-2",
+            )
+
+        refunded = wallet.refund_report_reservation(
+            account_id="user-reserve",
+            report_id="report-attempt-1",
+            reason="provider timeout",
+        )
+        self.assertEqual(refunded["balance"]["balance_rub"], 500)
+        self.assertEqual(refunded["balance"]["successful_paid_reports"], 0)
+
+        with self.assertRaisesRegex(ValueError, "уже отменена"):
+            wallet.reserve_report_charge(
+                account_id="user-reserve",
+                report_id="report-attempt-1",
+            )
+
+        retry = wallet.reserve_report_charge(
+            account_id="user-reserve",
+            report_id="report-attempt-3",
+        )
+        completed = wallet.finalize_report_charge(
+            account_id="user-reserve",
+            report_id="report-attempt-3",
+        )
+        self.assertEqual(retry["charged_rub"], 200)
+        self.assertEqual(completed["balance"]["balance_rub"], 300)
+        self.assertEqual(completed["balance"]["successful_paid_reports"], 1)
+
+    def test_gift_reservation_refund_restores_gift_credit(self):
+        with wallet._connect() as db:
+            db.execute(
+                "INSERT INTO wallets (account_id, gift_checks, updated_at) VALUES (?, ?, ?)",
+                ("user-gift-refund", 1, "2026-12-09T00:00:00+00:00"),
+            )
+        wallet.reserve_report_charge(
+            account_id="user-gift-refund",
+            report_id="gift-attempt-1",
+        )
+        refunded = wallet.refund_report_reservation(
+            account_id="user-gift-refund",
+            report_id="gift-attempt-1",
+            reason="provider unavailable",
+        )
+        self.assertEqual(refunded["balance"]["gift_checks"], 1)
+        self.assertEqual(refunded["balance"]["successful_paid_reports"], 0)
+
     def test_test_topup_is_idempotent_and_records_ledger(self):
         first = wallet.apply_test_topup(
             account_id="user-4",
