@@ -40,7 +40,7 @@ To enable virtual test credits only on a local development server:
 $env:AUTOCHECK_ENABLE_TEST_TOPUPS = "1"
 ```
 
-Restart the backend after setting this variable. The app will show a clearly marked test top-up option for 100, 300, 500, 1000 or 2000 virtual rubles. No real payment is made. Leave this variable unset or set it to `0` on any public or production server.
+Restart the backend after setting this variable. Only the configured administrator account will see the clearly marked test top-up option for 100, 300, 500, 1000 or 2000 virtual rubles. No real payment is made. Leave this variable unset or set it to `0` on any public or production server.
 
 The admin panel can also make manual support/test adjustments to user balances. These operations are not proof of payment.
 
