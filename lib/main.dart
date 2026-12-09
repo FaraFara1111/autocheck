@@ -297,6 +297,7 @@ class AccountScreen extends StatefulWidget {
 class _AccountScreenState extends State<AccountScreen> {
   Map<String, dynamic>? _account;
   List<Map<String, dynamic>> _ledger = [];
+  Map<String, dynamic> _pricing = {};
   final _promoController = TextEditingController();
   String? _error;
   String? _promoMessage;
@@ -318,11 +319,18 @@ class _AccountScreenState extends State<AccountScreen> {
 
   Future<void> _loadAccount() async {
     try {
-      final data = await AuthApi.me();
-      final ledger = await AuthApi.walletHistory();
+      final results = await Future.wait([
+        AuthApi.me(),
+        AuthApi.walletHistory(),
+        AuthApi.walletPricing(),
+      ]);
+      final data = results[0] as Map<String, dynamic>;
+      final ledger = results[1] as List<Map<String, dynamic>>;
+      final pricing = results[2] as Map<String, dynamic>;
       if (mounted) setState(() {
         _account = data;
         _ledger = ledger;
+        _pricing = pricing;
         _error = null;
         _loading = false;
       });
@@ -353,6 +361,21 @@ class _AccountScreenState extends State<AccountScreen> {
     }
   }
 
+  Future<void> _showTopUpInfo() async {
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Пополнение баланса'),
+        content: const Text(
+          'Баланс AutoCheck будет пополняться в рублях. Приём платежей появится после подключения платёжного провайдера. Сейчас приложение не принимает и не списывает реальные деньги.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Понятно')),
+        ],
+      ),
+    );
+  }
+
   Future<void> _logout() async {
     setState(() => _loggingOut = true);
     try {
@@ -373,6 +396,10 @@ class _AccountScreenState extends State<AccountScreen> {
     final balance = _account?['balance'] is Map
         ? _account!['balance'] as Map
         : <String, dynamic>{};
+    final rubleBalance = (balance['balance_rub'] as num?)?.toInt() ?? 0;
+    final nextPrice = (_pricing['next_report_price_rub'] as num?)?.toInt() ??
+        (balance['next_report_price_rub'] as num?)?.toInt() ?? 200;
+    final customerTier = _pricing['tier']?.toString() ?? balance['tier']?.toString() ?? 'Новый клиент';
     return Scaffold(
       appBar: AppBar(title: const Text('Мой аккаунт')),
       body: _loading
@@ -420,6 +447,33 @@ class _AccountScreenState extends State<AccountScreen> {
                       ),
                       const SizedBox(height: 12),
                     ],
+                    Card(
+                      color: const Color(0xFF17243A),
+                      child: Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text('Денежный баланс', style: TextStyle(color: Colors.white70)),
+                            const SizedBox(height: 5),
+                            Text('$rubleBalance ₽', style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w800)),
+                            const SizedBox(height: 8),
+                            Text('Следующая полная проверка: $nextPrice ₽', style: const TextStyle(color: Colors.lightBlueAccent)),
+                            Text('Статус: $customerTier', style: const TextStyle(color: Colors.white60, fontSize: 12)),
+                            const SizedBox(height: 12),
+                            SizedBox(
+                              width: double.infinity,
+                              child: FilledButton.icon(
+                                onPressed: _showTopUpInfo,
+                                icon: const Icon(Icons.add_card),
+                                label: const Text('Пополнить баланс'),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
                     Card(
                       child: ListTile(
                         leading: const Icon(Icons.confirmation_number, color: Colors.blue),
@@ -479,6 +533,7 @@ class _AccountScreenState extends State<AccountScreen> {
                     else
                       ..._ledger.map((entry) {
                         final amount = entry['amount'] is num ? (entry['amount'] as num).toInt() : 0;
+                        final amountRub = entry['amount_rub'] is num ? (entry['amount_rub'] as num).toInt() : 0;
                         final date = DateTime.tryParse(entry['created_at']?.toString() ?? '');
                         final dateText = date == null
                             ? ''
@@ -491,7 +546,9 @@ class _AccountScreenState extends State<AccountScreen> {
                             ),
                             title: Text(entry['description']?.toString() ?? 'Операция'),
                             subtitle: Text(dateText),
-                            trailing: Text(amount > 0 ? '+$amount' : '$amount'),
+                            trailing: Text(amountRub != 0
+                                ? '${amountRub > 0 ? '+' : ''}$amountRub ₽'
+                                : '${amount > 0 ? '+' : ''}$amount провер.'),
                           ),
                         );
                       }),
@@ -1326,11 +1383,17 @@ class ReportScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 15),
                   const Text(
-                    '299 ₽',
+                    'От 150 ₽',
                     style: TextStyle(
                       fontSize: 28,
                       fontWeight: FontWeight.bold,
                     ),
+                  ),
+                  const SizedBox(height: 4),
+                  const Text(
+                    'Первая проверка — 200 ₽. Далее цена снижается до 150 ₽ в зависимости от количества успешных платных отчётов.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: Colors.white70, fontSize: 12),
                   ),
                   const SizedBox(height: 10),
                   const Text(
