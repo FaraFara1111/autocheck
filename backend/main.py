@@ -3,9 +3,12 @@ import re
 import time
 from pathlib import Path
 
-from dotenv import load_dotenv
-
-load_dotenv(Path(__file__).with_name('.env'))
+try:
+    from dotenv import load_dotenv
+    load_dotenv(Path(__file__).with_name(".env"))
+except ImportError:
+    # Environment variables can also be supplied directly by the host.
+    pass
 from datetime import datetime
 from collections import defaultdict, deque
 
