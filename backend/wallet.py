@@ -1,7 +1,7 @@
-"""Persistent wallet and promo-code primitives for AutoCheck.
+"""Persistent wallet, loyalty pricing and promo-code primitives for AutoCheck.
 
-These functions are intentionally not exposed as public API routes yet.
-Connect them only after real user authentication is implemented.
+Report charging is an internal server-side operation and must only run after
+the full-report provider has succeeded.
 """
 from __future__ import annotations
 
