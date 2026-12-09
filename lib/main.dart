@@ -541,8 +541,8 @@ class _AccountScreenState extends State<AccountScreen> {
                         return Card(
                           child: ListTile(
                             leading: Icon(
-                              amount >= 0 ? Icons.add_circle_outline : Icons.remove_circle_outline,
-                              color: amount >= 0 ? Colors.greenAccent : Colors.orangeAccent,
+                              (amountRub != 0 ? amountRub : amount) >= 0 ? Icons.add_circle_outline : Icons.remove_circle_outline,
+                              color: (amountRub != 0 ? amountRub : amount) >= 0 ? Colors.greenAccent : Colors.orangeAccent,
                             ),
                             title: Text(entry['description']?.toString() ?? 'Операция'),
                             subtitle: Text(dateText),
@@ -801,8 +801,8 @@ class _HomeScreenState extends State<HomeScreen> {
         const SizedBox(height: 10),
         _ActionCard(
           icon: Icons.workspace_premium_outlined,
-          title: 'Выгодные пакеты проверок',
-          subtitle: '10 проверок по более выгодной цене',
+          title: 'Скидки на проверки',
+          subtitle: 'Чем больше проверок — тем ниже цена',
           trailing: const Icon(Icons.chevron_right, color: Colors.white54),
           onTap: _openPackages,
         ),
