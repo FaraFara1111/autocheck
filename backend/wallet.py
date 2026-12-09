@@ -35,6 +35,8 @@ def initialize_wallet_storage() -> None:
                 account_id TEXT PRIMARY KEY,
                 paid_checks INTEGER NOT NULL DEFAULT 0 CHECK (paid_checks >= 0),
                 gift_checks INTEGER NOT NULL DEFAULT 0 CHECK (gift_checks >= 0),
+                balance_rub INTEGER NOT NULL DEFAULT 0 CHECK (balance_rub >= 0),
+                paid_report_count INTEGER NOT NULL DEFAULT 0 CHECK (paid_report_count >= 0),
                 updated_at TEXT NOT NULL
             );
 
@@ -64,14 +66,34 @@ def initialize_wallet_storage() -> None:
                 account_id TEXT NOT NULL,
                 entry_type TEXT NOT NULL,
                 amount INTEGER NOT NULL,
+                amount_rub INTEGER NOT NULL DEFAULT 0,
                 description TEXT NOT NULL,
                 created_at TEXT NOT NULL
             );
 
             CREATE INDEX IF NOT EXISTS idx_wallet_ledger_account
                 ON wallet_ledger(account_id, id DESC);
+
+            CREATE TABLE IF NOT EXISTS wallet_report_charges (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                account_id TEXT NOT NULL,
+                report_id TEXT NOT NULL,
+                source TEXT NOT NULL,
+                charged_rub INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL,
+                UNIQUE(account_id, report_id)
+            );
             """
         )
+        # Safe, additive migrations for databases created by earlier app versions.
+        wallet_columns = {row[1] for row in db.execute("PRAGMA table_info(wallets)")}
+        if "balance_rub" not in wallet_columns:
+            db.execute("ALTER TABLE wallets ADD COLUMN balance_rub INTEGER NOT NULL DEFAULT 0")
+        if "paid_report_count" not in wallet_columns:
+            db.execute("ALTER TABLE wallets ADD COLUMN paid_report_count INTEGER NOT NULL DEFAULT 0")
+        ledger_columns = {row[1] for row in db.execute("PRAGMA table_info(wallet_ledger)")}
+        if "amount_rub" not in ledger_columns:
+            db.execute("ALTER TABLE wallet_ledger ADD COLUMN amount_rub INTEGER NOT NULL DEFAULT 0")
 
 
 def _normalize_code(code: str) -> str:
@@ -227,22 +249,196 @@ def redeem_promo_code(*, account_id: str, code: str) -> dict[str, Any]:
     }
 
 
-def get_wallet_balance(*, account_id: str) -> dict[str, int]:
-    """Return a balance for an authenticated account."""
+def get_report_price(successful_paid_reports: int) -> dict[str, Any]:
+    """Price the next paid report using the customer's lifetime paid-report count."""
+    count = max(0, int(successful_paid_reports))
+    report_number = count + 1
+    if report_number == 1:
+        price, tier = 200, "Новый клиент"
+    elif report_number <= 4:
+        price, tier = 180, "Постоянный клиент"
+    elif report_number <= 9:
+        price, tier = 170, "Постоянный клиент"
+    elif report_number <= 19:
+        price, tier = 160, "Постоянный клиент"
+    else:
+        price, tier = 150, "VIP-клиент"
+    return {
+        "successful_paid_reports": count,
+        "next_report_number": report_number,
+        "next_report_price_rub": price,
+        "tier": tier,
+        "discount_rub": 200 - price,
+    }
+
+
+def get_wallet_balance(*, account_id: str) -> dict[str, Any]:
+    """Return ruble balance, legacy check credits and the customer's current tariff."""
     initialize_wallet_storage()
     with _connect() as db:
         row = db.execute(
-            "SELECT paid_checks, gift_checks FROM wallets WHERE account_id = ?",
+            """SELECT paid_checks, gift_checks, balance_rub, paid_report_count
+               FROM wallets WHERE account_id = ?""",
             (account_id,),
         ).fetchone()
 
     paid = row["paid_checks"] if row else 0
     gifted = row["gift_checks"] if row else 0
+    rubles = row["balance_rub"] if row else 0
+    report_count = row["paid_report_count"] if row else 0
     return {
         "paid_checks": paid,
         "gift_checks": gifted,
         "total_checks": paid + gifted,
+        "balance_rub": rubles,
+        **get_report_price(report_count),
     }
+
+
+def charge_successful_report(*, account_id: str, report_id: str) -> dict[str, Any]:
+    """Charge only after the trusted report provider has successfully built a full report.
+
+    The report_id makes retries idempotent. This function must only be called by
+    server-side report orchestration after provider success, never by a client
+    claiming that a report succeeded.
+    """
+    clean_report_id = str(report_id).strip()
+    if not clean_report_id or len(clean_report_id) > 160:
+        raise ValueError("Некорректный идентификатор отчёта")
+    now = datetime.now(timezone.utc).isoformat()
+    initialize_wallet_storage()
+    with _connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        existing = db.execute(
+            """SELECT source, charged_rub FROM wallet_report_charges
+               WHERE account_id=? AND report_id=?""",
+            (account_id, clean_report_id),
+        ).fetchone()
+        if existing:
+            row = db.execute(
+                """SELECT paid_checks, gift_checks, balance_rub, paid_report_count
+                   FROM wallets WHERE account_id=?""",
+                (account_id,),
+            ).fetchone()
+            db.commit()
+            return {
+                "success": True, "already_charged": True,
+                "source": existing["source"], "charged_rub": existing["charged_rub"],
+                "balance": get_wallet_balance(account_id=account_id),
+            }
+
+        db.execute(
+            """INSERT INTO wallets (account_id, updated_at)
+               VALUES (?, ?)
+               ON CONFLICT(account_id) DO NOTHING""",
+            (account_id, now),
+        )
+        wallet = db.execute(
+            """SELECT paid_checks, gift_checks, balance_rub, paid_report_count
+               FROM wallets WHERE account_id=?""",
+            (account_id,),
+        ).fetchone()
+
+        source = "ruble_balance"
+        charged_rub = 0
+        paid_checks = wallet["paid_checks"]
+        gift_checks = wallet["gift_checks"]
+        balance_rub = wallet["balance_rub"]
+        paid_report_count = wallet["paid_report_count"]
+
+        if gift_checks > 0:
+            gift_checks -= 1
+            source = "gift_check"
+            entry_type = "gift_report_used"
+            ledger_amount = -1
+        elif paid_checks > 0:
+            paid_checks -= 1
+            source = "prepaid_check"
+            entry_type = "prepaid_report_used"
+            ledger_amount = -1
+            paid_report_count += 1
+        else:
+            price = get_report_price(paid_report_count)["next_report_price_rub"]
+            if balance_rub < price:
+                db.rollback()
+                raise ValueError(
+                    f"Недостаточно средств. Следующая проверка стоит {price} ₽"
+                )
+            balance_rub -= price
+            charged_rub = price
+            entry_type = "full_report_charge"
+            ledger_amount = 0
+            paid_report_count += 1
+
+        db.execute(
+            """UPDATE wallets SET paid_checks=?, gift_checks=?, balance_rub=?,
+                      paid_report_count=?, updated_at=? WHERE account_id=?""",
+            (paid_checks, gift_checks, balance_rub, paid_report_count, now, account_id),
+        )
+        db.execute(
+            """INSERT INTO wallet_report_charges
+               (account_id, report_id, source, charged_rub, created_at)
+               VALUES (?, ?, ?, ?, ?)""",
+            (account_id, clean_report_id, source, charged_rub, now),
+        )
+        description = (
+            "Использована подарочная проверка" if source == "gift_check"
+            else "Использована ранее купленная проверка" if source == "prepaid_check"
+            else "Оплата успешно сформированного полного отчёта"
+        )
+        db.execute(
+            """INSERT INTO wallet_ledger
+               (account_id, entry_type, amount, amount_rub, description, created_at)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (account_id, entry_type, ledger_amount, -charged_rub, description, now),
+        )
+        db.commit()
+
+    return {
+        "success": True,
+        "already_charged": False,
+        "source": source,
+        "charged_rub": charged_rub,
+        "balance": get_wallet_balance(account_id=account_id),
+    }
+
+
+def admin_adjust_user_money(*, account_id: str, delta_rub: int, reason: str) -> dict[str, Any]:
+    """Adjust a customer's ruble balance from a trusted admin workflow."""
+    if not isinstance(delta_rub, int) or delta_rub == 0 or abs(delta_rub) > 1_000_000:
+        raise ValueError("Изменение должно быть от -1 000 000 до 1 000 000 ₽")
+    clean_reason = reason.strip()
+    if not clean_reason or len(clean_reason) > 200:
+        raise ValueError("Укажите причину операции (до 200 символов)")
+    now = datetime.now(timezone.utc).isoformat()
+    initialize_wallet_storage()
+    with _connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute(
+            """INSERT INTO wallets (account_id, updated_at) VALUES (?, ?)
+               ON CONFLICT(account_id) DO NOTHING""",
+            (account_id, now),
+        )
+        current = db.execute(
+            "SELECT balance_rub FROM wallets WHERE account_id=?",
+            (account_id,),
+        ).fetchone()["balance_rub"]
+        updated = current + delta_rub
+        if updated < 0:
+            db.rollback()
+            raise ValueError("Нельзя списать больше средств, чем есть на балансе")
+        db.execute(
+            "UPDATE wallets SET balance_rub=?, updated_at=? WHERE account_id=?",
+            (updated, now, account_id),
+        )
+        db.execute(
+            """INSERT INTO wallet_ledger
+               (account_id, entry_type, amount, amount_rub, description, created_at)
+               VALUES (?, 'admin_money_adjustment', 0, ?, ?, ?)""",
+            (account_id, delta_rub, f"Администратор: {clean_reason}", now),
+        )
+        db.commit()
+    return {"success": True, "balance_rub": updated, "delta_rub": delta_rub}
 
 
 def get_wallet_ledger(*, account_id: str, limit: int = 50) -> list[dict[str, Any]]:
@@ -252,7 +448,7 @@ def get_wallet_ledger(*, account_id: str, limit: int = 50) -> list[dict[str, Any
     with _connect() as db:
         rows = db.execute(
             """
-            SELECT entry_type, amount, description, created_at
+            SELECT entry_type, amount, amount_rub, description, created_at
             FROM wallet_ledger
             WHERE account_id = ?
             ORDER BY id DESC
