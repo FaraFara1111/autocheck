@@ -128,6 +128,34 @@ class WalletPricingTests(unittest.TestCase):
         self.assertEqual(completed["balance"]["balance_rub"], 300)
         self.assertEqual(completed["balance"]["successful_paid_reports"], 1)
 
+    def test_expired_reservation_is_automatically_refunded(self):
+        wallet.admin_adjust_user_money(
+            account_id="user-expired",
+            delta_rub=500,
+            reason="test top-up",
+        )
+        wallet.reserve_report_charge(
+            account_id="user-expired",
+            report_id="stale-report",
+        )
+        with wallet._connect() as db:
+            db.execute(
+                "UPDATE wallet_report_charges SET created_at=? WHERE account_id=? AND report_id=?",
+                ("2020-01-01T00:00:00+00:00", "user-expired", "stale-report"),
+            )
+        next_report = wallet.reserve_report_charge(
+            account_id="user-expired",
+            report_id="fresh-report",
+        )
+        self.assertEqual(next_report["charged_rub"], 200)
+        self.assertEqual(next_report["balance"]["balance_rub"], 300)
+        with wallet._connect() as db:
+            status = db.execute(
+                "SELECT status FROM wallet_report_charges WHERE account_id=? AND report_id=?",
+                ("user-expired", "stale-report"),
+            ).fetchone()["status"]
+        self.assertEqual(status, "refunded")
+
     def test_gift_reservation_refund_restores_gift_credit(self):
         with wallet._connect() as db:
             db.execute(
