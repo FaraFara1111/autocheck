@@ -325,7 +325,8 @@ def admin_promocode_create(request: AdminPromoRequest, admin=Depends(require_adm
 
 
 @app.post("/check-car")
-def check_car(car: CarRequest):
+def check_car(car: CarRequest, http_request: Request):
+    enforce_rate_limit(http_request, action="check-car", limit=20, window_seconds=60)
     vin_result = decode_vin_with_nhtsa(car.vin) if car.vin else None
     vehicle = (
         vin_result.get("data")
