@@ -23,7 +23,7 @@ def get_admin_overview() -> dict[str, Any]:
         ruble_balance = db.execute("SELECT COALESCE(SUM(balance_rub), 0) AS n FROM wallets").fetchone()["n"]
         paid_reports = db.execute("SELECT COALESCE(SUM(paid_report_count), 0) AS n FROM wallets").fetchone()["n"]
         recent = db.execute(
-            """SELECT l.entry_type, l.amount, l.description, l.created_at, a.email
+            """SELECT l.entry_type, l.amount, l.amount_rub, l.description, l.created_at, a.email
                FROM wallet_ledger l LEFT JOIN accounts a ON a.account_id = l.account_id
                ORDER BY l.id DESC LIMIT 10"""
         ).fetchall()
