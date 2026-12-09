@@ -73,6 +73,12 @@ class AuthApi {
         token: token, body: {'code': code});
   }
 
+  static Future<Map<String, dynamic>> walletPricing() async {
+    final token = await readToken();
+    if (token == null || token.isEmpty) throw const AuthException('Войдите в аккаунт');
+    return _send('GET', '/wallet/pricing', token: token);
+  }
+
   static Future<List<Map<String, dynamic>>> walletHistory() async {
     final token = await readToken();
     if (token == null || token.isEmpty) {
@@ -109,6 +115,18 @@ class AuthApi {
     if (token == null || token.isEmpty) throw const AuthException('Войдите в аккаунт');
     return _send('POST', '/admin/wallet/adjust', token: token, body: {
       'email': email, 'delta': delta, 'bucket': bucket, 'reason': reason,
+    });
+  }
+
+  static Future<Map<String, dynamic>> adminAdjustMoney({
+    required String email,
+    required int deltaRub,
+    required String reason,
+  }) async {
+    final token = await readToken();
+    if (token == null || token.isEmpty) throw const AuthException('Войдите в аккаунт');
+    return _send('POST', '/admin/wallet/adjust-money', token: token, body: {
+      'email': email, 'delta_rub': deltaRub, 'reason': reason,
     });
   }
 
