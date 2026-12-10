@@ -165,13 +165,13 @@ class AuthApi {
 
       if (method == 'GET') {
         response = await http.get(uri, headers: headers)
-            .timeout(const Duration(seconds: 20));
+            .timeout(const Duration(seconds: 90));
       } else {
         response = await http.post(
           uri,
           headers: headers,
           body: jsonEncode(body ?? <String, dynamic>{}),
-        ).timeout(const Duration(seconds: 20));
+        ).timeout(const Duration(seconds: 90));
       }
 
       dynamic decoded;
@@ -193,7 +193,7 @@ class AuthApi {
         statusCode: response.statusCode,
       );
     } on TimeoutException {
-      throw AuthException('Сервер не ответил за 20 секунд');
+      throw AuthException('Сервер не ответил за 90 секунд');
     } on http.ClientException {
       throw AuthException(
         'Не удалось подключиться к серверу. Проверьте адрес и доступность сервера',
