@@ -4,7 +4,6 @@ import time
 from datetime import datetime
 from collections import defaultdict, deque
 
-
 from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -13,6 +12,7 @@ from pydantic import BaseModel, field_validator, model_validator
 try:
     from .report import build_empty_report
     from .vin_decoder import decode_vin_with_nhtsa
+    from .apipoint import ApiPointError, check_vehicle as apipoint_check_vehicle, get_account_info as apipoint_account_info, is_configured as apipoint_is_configured
     from .auth import login_account, register_account, resolve_session, revoke_session
     from .wallet import get_wallet_balance, get_wallet_ledger, redeem_promo_code
     from .admin import get_admin_overview, list_users, adjust_user_wallet, admin_create_promo
@@ -20,6 +20,7 @@ except ImportError:
     # Also supports running Uvicorn from inside the backend folder.
     from report import build_empty_report
     from vin_decoder import decode_vin_with_nhtsa
+    from apipoint import ApiPointError, check_vehicle as apipoint_check_vehicle, get_account_info as apipoint_account_info, is_configured as apipoint_is_configured
     from auth import login_account, register_account, resolve_session, revoke_session
     from wallet import get_wallet_balance, get_wallet_ledger, redeem_promo_code
     from admin import get_admin_overview, list_users, adjust_user_wallet, admin_create_promo
@@ -27,7 +28,7 @@ except ImportError:
 app = FastAPI(
     title="AutoCheck API",
     description="Система проверки автомобилей",
-    version="1.5.0",
+    version="1.6.0",
 )
 
 # For production set AUTOCHECK_ALLOWED_ORIGINS to a comma-separated
@@ -48,7 +49,6 @@ app.add_middleware(
 
 bearer_scheme = HTTPBearer(auto_error=False)
 
-
 # Lightweight per-process throttling for development/single-worker deployments.
 # Use a shared rate-limit store (for example Redis) behind multiple workers in production.
 _RATE_LIMIT_BUCKETS: dict[str, deque[float]] = defaultdict(deque)
@@ -68,6 +68,7 @@ def enforce_rate_limit(request: Request, *, action: str, limit: int, window_seco
             headers={"Retry-After": str(window_seconds)},
         )
     bucket.append(now)
+
 
 # Russian registration plates use only these letters.
 PLATE_LETTERS = "АВЕКМНОРСТУХABEKMHOPCTYX"
@@ -265,22 +266,74 @@ def admin_promocode_create(request: AdminPromoRequest, admin=Depends(require_adm
         raise HTTPException(status_code=400, detail=str(error)) from error
 
 
+@app.get("/admin/integrations/apipoint")
+def admin_apipoint_status(admin=Depends(require_admin)):
+    if not apipoint_is_configured():
+        return {"configured": False, "connected": False, "message": "Не задан APIPOINT_TOKEN"}
+    try:
+        info = apipoint_account_info()
+        return {
+            "configured": True,
+            "connected": True,
+            "balance": info.get("balance"),
+            "sources": info.get("sources", []),
+        }
+    except ApiPointError as error:
+        return {"configured": True, "connected": False, "message": str(error)}
+
+
 @app.post("/check-car")
 def check_car(car: CarRequest):
-    vin_result = decode_vin_with_nhtsa(car.vin) if car.vin else None
-    vehicle = (
-        vin_result.get("data")
-        if vin_result and vin_result.get("data")
-        else None
-    )
+    apipoint_result = None
+    apipoint_error = None
+
+    # apiPoint's documented 'check' source is a paid preliminary lookup.
+    # It is called only after an administrator configures APIPOINT_TOKEN.
+    if apipoint_is_configured():
+        try:
+            apipoint_result = apipoint_check_vehicle(vin=car.vin, plate=car.plate)
+        except ApiPointError as error:
+            apipoint_error = str(error)
+
+    if apipoint_result:
+        vehicle = apipoint_result["vehicle"]
+        vin_decode = None
+        message = "Основные данные автомобиля получены через APIpoint."
+    else:
+        vin_decode = decode_vin_with_nhtsa(car.vin) if car.vin else None
+        vehicle = (
+            vin_decode.get("data")
+            if vin_decode and vin_decode.get("data")
+            else None
+        )
+        message = apipoint_error or (
+            vin_decode["message"]
+            if vin_decode
+            else "APIpoint пока не настроен. Источники проверки по госномеру не подключены."
+        )
+
+    report = build_empty_report(vehicle=vehicle, vin_decode=vin_decode)
+    if apipoint_result:
+        report["sections"]["apipoint_check"] = {
+            "status": "found",
+            "message": "Основные характеристики получены через APIpoint.",
+            "source": "apiPoint",
+            "checked_at": datetime.utcnow().isoformat() + "Z",
+            "data": vehicle,
+        }
+    elif apipoint_error:
+        report["sections"]["apipoint_check"] = {
+            "status": "error",
+            "message": apipoint_error,
+            "source": "apiPoint",
+            "checked_at": datetime.utcnow().isoformat() + "Z",
+            "data": None,
+        }
+
     return {
         "status": "partial",
         "vin": car.vin,
         "plate": car.plate,
-        "report": build_empty_report(vehicle=vehicle, vin_decode=vin_result),
-        "message": (
-            vin_result["message"]
-            if vin_result
-            else "Госномер принят. Источники проверки по госномеру пока не подключены."
-        ),
+        "report": report,
+        "message": message,
     }
