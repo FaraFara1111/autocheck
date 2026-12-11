@@ -434,6 +434,33 @@ class _AccountScreenState extends State<AccountScreen> {
                         ),
                       ),
                     ),
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton.icon(
+                        onPressed: () {
+                          showDialog<void>(
+                            context: context,
+                            builder: (dialogContext) => AlertDialog(
+                              title: const Text('Пополнение баланса'),
+                              content: const Text(
+                                'Платёжный провайдер ещё не подключён. '
+                                'Сейчас баланс можно пополнить подарочными проверками через промокод '
+                                'или начислением администратором. После подключения оплаты здесь появится покупка пакетов.',
+                              ),
+                              actions: [
+                                TextButton(
+                                  onPressed: () => Navigator.pop(dialogContext),
+                                  child: const Text('Понятно'),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                        icon: const Icon(Icons.add_card),
+                        label: const Text('Пополнить баланс'),
+                      ),
+                    ),
                     const SizedBox(height: 20),
                     Card(
                       child: Padding(
