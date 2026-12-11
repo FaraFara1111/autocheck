@@ -8,6 +8,7 @@ import 'screens/inspection_checklist_screen.dart';
 import 'screens/admin_screen.dart';
 import 'services/vehicle_store.dart';
 import 'services/report_pdf.dart';
+import 'widgets/full_report_action.dart';
 
 
 void main() {
@@ -626,6 +627,29 @@ class _HomeScreenState extends State<HomeScreen> {
         const Text('Проверяйте с уверенностью', style: TextStyle(fontSize: 25, height: 1.15, fontWeight: FontWeight.w800)),
         const SizedBox(height: 7),
         const Text('Узнайте историю автомобиля до покупки', style: TextStyle(color: Colors.white60)),
+        const SizedBox(height: 14),
+        FutureBuilder<Map<String, dynamic>>(
+          future: AuthApi.me(),
+          builder: (context, snapshot) {
+            final balance = snapshot.data?['balance'];
+            final total = balance is Map ? (balance['total_checks'] ?? 0) : 0;
+            return Card(
+              color: const Color(0xFF202B3D),
+              child: ListTile(
+                leading: const Icon(Icons.account_balance_wallet_outlined, color: Color(0xFF60A5FA)),
+                title: const Text('Баланс проверок'),
+                subtitle: Text(snapshot.hasError
+                    ? 'Не удалось загрузить баланс'
+                    : 'Доступно проверок'),
+                trailing: snapshot.connectionState != ConnectionState.done
+                    ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                    : Text('$total', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
+                onTap: () => setState(() => _selectedIndex = 3),
+              ),
+            );
+          },
+        ),
+        const SizedBox(height: 8),
         const SizedBox(height: 22),
         Container(
           padding: const EdgeInsets.all(18),
@@ -1255,6 +1279,9 @@ class ReportScreen extends StatelessWidget {
           ),
 
           const SizedBox(height: 20),
+
+          FullReportAction(vin: vin, plate: plate),
+          const SizedBox(height: 12),
 
           Card(
             color: Colors.blue.withValues(alpha: 0.10),

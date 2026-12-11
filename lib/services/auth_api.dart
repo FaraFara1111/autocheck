@@ -43,6 +43,22 @@ class AuthApi {
     return data;
   }
 
+  static Future<Map<String, dynamic>> fullReport({
+    String? vin,
+    String? plate,
+  }) async {
+    final token = await readToken();
+    if (token == null || token.isEmpty) {
+      throw const AuthException('Войдите в аккаунт');
+    }
+    return _send(
+      'POST',
+      '/check-car/full',
+      token: token,
+      body: {'vin': vin, 'plate': plate},
+    );
+  }
+
   static Future<Map<String, dynamic>> me() async {
     final token = await readToken();
     if (token == null || token.isEmpty) {
@@ -171,7 +187,7 @@ class AuthApi {
           uri,
           headers: headers,
           body: jsonEncode(body ?? <String, dynamic>{}),
-        ).timeout(const Duration(seconds: 20));
+        ).timeout(Duration(seconds: path == '/check-car/full' ? 360 : 20));
       }
 
       dynamic decoded;
@@ -193,7 +209,9 @@ class AuthApi {
         statusCode: response.statusCode,
       );
     } on TimeoutException {
-      throw AuthException('Сервер не ответил за 20 секунд');
+      throw AuthException(path == '/check-car/full'
+          ? 'Поставщик не ответил за 6 минут'
+          : 'Сервер не ответил за 20 секунд');
     } on http.ClientException {
       throw AuthException(
         'Не удалось подключиться к серверу. Проверьте адрес и доступность сервера',
