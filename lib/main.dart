@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'services/autocheck_api.dart';
@@ -430,6 +432,33 @@ class _AccountScreenState extends State<AccountScreen> {
                           '${balance['total_checks'] ?? 0}',
                           style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
                         ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton.icon(
+                        onPressed: () {
+                          showDialog<void>(
+                            context: context,
+                            builder: (dialogContext) => AlertDialog(
+                              title: const Text('Пополнение баланса'),
+                              content: const Text(
+                                'Платёжный провайдер ещё не подключён. '
+                                'Сейчас баланс можно пополнить подарочными проверками через промокод '
+                                'или начислением администратором. После подключения оплаты здесь появится покупка пакетов.',
+                              ),
+                              actions: [
+                                TextButton(
+                                  onPressed: () => Navigator.pop(dialogContext),
+                                  child: const Text('Понятно'),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                        icon: const Icon(Icons.add_card),
+                        label: const Text('Пополнить баланс'),
                       ),
                     ),
                     const SizedBox(height: 20),
@@ -1209,7 +1238,42 @@ class ReportScreen extends StatelessWidget {
             ),
           ),
 
-          const SizedBox(height: 12),
+          if (result['precheck'] != null) ...[
+            Card(
+              color: const Color(0xFF17243A),
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Row(
+                      children: [
+                        Icon(Icons.fact_check_outlined, color: Colors.lightBlueAccent),
+                        SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Предварительная проверка ApiPoint',
+                            style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      'Стоимость запроса для AutoCheck: ${result['provider_price_rub'] ?? '—'} ₽',
+                      style: const TextStyle(color: Colors.white70, fontSize: 12),
+                    ),
+                    const SizedBox(height: 10),
+                    SelectableText(
+                      const JsonEncoder.withIndent('  ').convert(result['precheck']),
+                      style: const TextStyle(fontSize: 12, height: 1.4),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+          ],
 
           _buildRiskSummary(report),
 
@@ -1325,49 +1389,6 @@ class ReportScreen extends StatelessWidget {
           ),
 
           const SizedBox(height: 20),
-
-          Card(
-            color: Colors.blue.withValues(alpha: 0.15),
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                children: [
-                  const Icon(
-                    Icons.lock,
-                    size: 40,
-                    color: Colors.blue,
-                  ),
-                  const SizedBox(height: 10),
-                  const Text(
-                    'Полный отчёт AutoCheck',
-                    style: TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  const Text(
-                    'Подробная история автомобиля, '
-                    'регистрации, ДТП и другие сведения.',
-                    textAlign: TextAlign.center,
-                  ),
-                  const SizedBox(height: 15),
-                  const Text(
-                    '299 ₽',
-                    style: TextStyle(
-                      fontSize: 28,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  const Text(
-                    'Скоро доступно',
-                    style: TextStyle(color: Colors.blue),
-                  ),
-                ],
-              ),
-            ),
-          ),
         ],
       ),
     );

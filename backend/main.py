@@ -279,23 +279,40 @@ def integrations_status():
     return {"vehicle_data": get_provider_status()}
 
 @app.post("/check-car")
-def check_car(car: CarRequest):
-    vin_result = decode_vin_with_nhtsa(car.vin) if car.vin else None
+def check_car(car: CarRequest, http_request: Request):
+    """Paid-by-provider preliminary check; no user wallet debit is made."""
+    enforce_rate_limit(http_request, action="short_report", limit=10, window_seconds=300)
+    try:
+        provider = get_provider()
+        if provider is None or not hasattr(provider, "get_precheck"):
+            raise ProviderNotConfigured("Источник предварительной проверки не настроен")
+        precheck = provider.get_precheck(vin=car.vin, plate=car.plate)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    except ProviderError as error:
+        raise HTTPException(status_code=502, detail=str(error)) from error
+    except Exception as error:
+        raise HTTPException(
+            status_code=502,
+            detail="Не удалось получить краткий отчёт от поставщика данных",
+        ) from error
+
+    vin = precheck.get("vin") or car.vin
+    vin_result = decode_vin_with_nhtsa(vin) if vin else None
     vehicle = (
         vin_result.get("data")
         if vin_result and vin_result.get("data")
         else None
     )
     return {
-        "status": "partial",
-        "vin": car.vin,
-        "plate": car.plate,
+        "status": "short",
+        "vin": vin,
+        "plate": precheck.get("plate") or car.plate,
+        "provider": precheck.get("provider"),
+        "provider_price_rub": precheck.get("price"),
+        "precheck": precheck.get("data"),
         "report": build_empty_report(vehicle=vehicle, vin_decode=vin_result),
-        "message": (
-            vin_result["message"]
-            if vin_result
-            else "Госномер принят. Источники проверки по госномеру пока не подключены."
-        ),
+        "message": "Предварительная проверка ApiPoint выполнена. Для полной истории закажите полный отчёт.",
     }
 
 @app.post("/check-car/full")
