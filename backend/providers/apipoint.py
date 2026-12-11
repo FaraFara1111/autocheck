@@ -33,9 +33,9 @@ class ApiPointProvider(VehicleReportProvider):
         return {
             "provider": self.name,
             "configured": configured,
-            "ready": False,
+            "ready": configured,
             "message": (
-                "Ключ ApiPoint задан; реальный запрос ещё не проверен"
+                "Ключ ApiPoint задан; запросы можно выполнять"
                 if configured
                 else "Не задан серверный параметр APIPOINT_API_KEY"
             ),
@@ -72,11 +72,42 @@ class ApiPointProvider(VehicleReportProvider):
         return data
 
     @staticmethod
-    def _source_result(data: dict[str, Any]) -> dict[str, Any]:
+    def _source_result(data: dict[str, Any], source: str = "reportjson") -> dict[str, Any]:
         result = data.get("result")
-        if not isinstance(result, dict) or not isinstance(result.get("reportjson"), dict):
-            raise ProviderError("ApiPoint не вернул блок reportjson")
-        return result["reportjson"]
+        if not isinstance(result, dict) or not isinstance(result.get(source), dict):
+            raise ProviderError(f"ApiPoint не вернул блок {source}")
+        source_result = result[source]
+        if source_result.get("error") is True:
+            raise ProviderError(source_result.get("message") or f"ApiPoint вернул ошибку источника {source}")
+        return source_result
+
+    def get_precheck(self, *, vin: str | None = None, plate: str | None = None) -> dict[str, Any]:
+        """Run ApiPoint's paid 2.10 RUB preliminary check by VIN or plate."""
+        normalized_vin = (vin or "").strip().upper()
+        normalized_plate = (plate or "").replace(" ", "").replace("-", "").upper()
+        if normalized_vin and not VIN_PATTERN.fullmatch(normalized_vin):
+            raise ValueError("Некорректный VIN")
+        if not normalized_vin and not PLATE_PATTERN.fullmatch(normalized_plate):
+            raise ValueError("Укажите корректный VIN или российский госномер")
+
+        payload: dict[str, Any] = {"sources": "reportnewcheck"}
+        if normalized_vin:
+            payload["vin"] = normalized_vin
+        if normalized_plate:
+            payload["gosnumber"] = normalized_plate
+        response = self._call(payload)
+        source = self._source_result(response, "reportnewcheck")
+        result = source.get("result")
+        if not isinstance(result, (dict, list)):
+            raise ProviderError("ApiPoint не вернул данные предварительной проверки")
+        resolved_vin = result.get("vin") if isinstance(result, dict) else normalized_vin
+        return {
+            "provider": self.name,
+            "vin": resolved_vin or normalized_vin or None,
+            "plate": normalized_plate or None,
+            "price": response.get("price"),
+            "data": result,
+        }
 
     def _resolve_vin(self, plate: str) -> str:
         data = self._call({"sources": "number2vin", "gosnomer": plate})
