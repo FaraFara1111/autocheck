@@ -28,7 +28,7 @@ class AutoCheckApi {
               'plate': plate,
             }),
           )
-          .timeout(const Duration(seconds: 20));
+          .timeout(const Duration(seconds: 60));
 
       final dynamic decoded = jsonDecode(response.body);
 
@@ -48,7 +48,7 @@ class AutoCheckApi {
 
       throw Exception('Ошибка сервера: ${response.statusCode}');
     } on TimeoutException {
-      throw Exception('Сервер не ответил за 20 секунд');
+      throw Exception('Сервер не ответил за 60 секунд. Проверьте доступность источника данных.');
     } on FormatException {
       throw Exception('Сервер вернул некорректный ответ');
     } on http.ClientException {
