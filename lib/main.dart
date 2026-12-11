@@ -8,6 +8,7 @@ import 'screens/inspection_checklist_screen.dart';
 import 'screens/admin_screen.dart';
 import 'services/vehicle_store.dart';
 import 'services/report_pdf.dart';
+import 'widgets/full_report_action.dart';
 
 
 void main() {
@@ -1255,6 +1256,9 @@ class ReportScreen extends StatelessWidget {
           ),
 
           const SizedBox(height: 20),
+
+          FullReportAction(vin: vin, plate: plate),
+          const SizedBox(height: 12),
 
           Card(
             color: Colors.blue.withValues(alpha: 0.10),
