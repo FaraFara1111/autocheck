@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'services/autocheck_api.dart';
@@ -963,6 +961,20 @@ class ReportScreen extends StatelessWidget {
     required this.result,
   });
 
+  Widget _vehicleInfoRow(String label, String value) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(child: Text(label, style: const TextStyle(color: Colors.white60))),
+          const SizedBox(width: 12),
+          Flexible(child: Text(value, textAlign: TextAlign.end, style: const TextStyle(fontWeight: FontWeight.w600))),
+        ],
+      ),
+    );
+  }
+
   Widget _buildRiskSummary(Map<String, dynamic> report) {
     final sections = report['sections'] is Map
         ? report['sections'] as Map
@@ -1113,10 +1125,26 @@ class ReportScreen extends StatelessWidget {
     final sections = report['sections'] is Map
         ? report['sections'] as Map<String, dynamic>
         : <String, dynamic>{};
-    final make = vehicle['make']?.toString();
-    final model = vehicle['model']?.toString();
-    final year = vehicle['year']?.toString();
-    final category = vehicle['category']?.toString();
+    final precheck = result['precheck'] is Map
+        ? Map<String, dynamic>.from(result['precheck'] as Map)
+        : <String, dynamic>{};
+    String? firstValue(List<String> keys) {
+      for (final key in keys) {
+        final value = precheck[key];
+        if (value != null && value.toString().trim().isNotEmpty) {
+          return value.toString().trim();
+        }
+      }
+      return null;
+    }
+    final make = vehicle['make']?.toString() ?? firstValue(['Marka', 'make', 'brand']);
+    final model = vehicle['model']?.toString() ?? firstValue(['Model', 'model']);
+    final year = vehicle['year']?.toString() ?? firstValue(['Year', 'year']);
+    final category = vehicle['category']?.toString() ?? firstValue(['Category', 'category']);
+    final color = firstValue(['Color', 'color']);
+    final volume = firstValue(['Volume', 'volume']);
+    final horsePower = firstValue(['HorsePower', 'horsePower', 'power']);
+    final imageUrl = firstValue(['Image', 'image']);
 
     return Scaffold(
       appBar: AppBar(
@@ -1145,36 +1173,70 @@ class ReportScreen extends StatelessWidget {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          const Icon(
-            Icons.directions_car,
-            size: 65,
-            color: Colors.blue,
-          ),
           const Text(
-            'Краткий отчёт',
+            'Предварительная проверка',
             textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: 25,
-              fontWeight: FontWeight.bold,
-            ),
+            style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
           ),
-          const SizedBox(height: 20),
-
-          Card(
-            child: ListTile(
-              title: const Text('Госномер'),
-              subtitle: Text(
-                plate.isEmpty ? 'Не указан' : plate,
-              ),
-            ),
+          const SizedBox(height: 6),
+          const Text(
+            'Основные сведения об автомобиле',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: Colors.white60),
           ),
-
+          const SizedBox(height: 18),
           Card(
-            child: ListTile(
-              title: const Text('VIN'),
-              subtitle: Text(
-                vin.isEmpty ? 'Не указан' : vin,
-              ),
+            clipBehavior: Clip.antiAlias,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (imageUrl != null && imageUrl.startsWith('http'))
+                  SizedBox(
+                    height: 170,
+                    child: Image.network(
+                      imageUrl,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, __, ___) => const Center(
+                        child: Icon(Icons.directions_car, size: 72, color: Colors.blue),
+                      ),
+                    ),
+                  )
+                else
+                  const SizedBox(
+                    height: 110,
+                    child: Center(child: Icon(Icons.directions_car, size: 66, color: Colors.blue)),
+                  ),
+                Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        [make, model].where((value) => value != null && value.isNotEmpty).join(' ').isEmpty
+                            ? 'Автомобиль'
+                            : [make, model].where((value) => value != null && value.isNotEmpty).join(' '),
+                        style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
+                      ),
+                      const SizedBox(height: 5),
+                      Text(
+                        [
+                          if (year != null && year.isNotEmpty) year,
+                          if (color != null && color.isNotEmpty) color,
+                        ].join(' • ').isEmpty ? 'Характеристики уточняются' : [
+                          if (year != null && year.isNotEmpty) year,
+                          if (color != null && color.isNotEmpty) color,
+                        ].join(' • '),
+                        style: const TextStyle(color: Colors.white70),
+                      ),
+                      const Divider(height: 24),
+                      if (plate.isNotEmpty) _vehicleInfoRow('Госномер', plate),
+                      if (vin.isNotEmpty) _vehicleInfoRow('VIN', vin),
+                      if (volume != null) _vehicleInfoRow('Объём двигателя', '$volume см³'),
+                      if (horsePower != null) _vehicleInfoRow('Мощность', '$horsePower л.с.'),
+                    ],
+                  ),
+                ),
+              ],
             ),
           ),
           Card(
@@ -1198,82 +1260,45 @@ class ReportScreen extends StatelessWidget {
             title: const Text('Тип кузова / категория'),
             subtitle: Text(category),
           ),
-        ListTile(
-          leading: const Icon(Icons.directions_car),
-          title: const Text('Марка'),
-          subtitle: Text(make == null || make.isEmpty ? 'Пока не определена' : make),
-        ),
-        ListTile(
-          leading: const Icon(Icons.car_rental),
-          title: const Text('Модель'),
-          subtitle: Text(model == null || model.isEmpty ? 'Пока не определена' : model),
-        ),
-        ListTile(
-          leading: const Icon(Icons.calendar_today),
-          title: const Text('Год выпуска'),
-          subtitle: Text(year == null || year.isEmpty ? 'Пока не определён' : year),
-        ),
+        if (make != null && make.isNotEmpty)
+          ListTile(
+            leading: const Icon(Icons.directions_car),
+            title: const Text('Марка'),
+            subtitle: Text(make),
+          ),
+        if (model != null && model.isNotEmpty)
+          ListTile(
+            leading: const Icon(Icons.car_rental),
+            title: const Text('Модель'),
+            subtitle: Text(model),
+          ),
+        if (year != null && year.isNotEmpty)
+          ListTile(
+            leading: const Icon(Icons.calendar_today),
+            title: const Text('Год выпуска'),
+            subtitle: Text(year),
+          ),
+        if (color != null && color.isNotEmpty)
+          ListTile(
+            leading: const Icon(Icons.palette_outlined),
+            title: const Text('Цвет'),
+            subtitle: Text(color),
+          ),
       ],
     ),
   ),
 ),
 
           Card(
-            color: Colors.blue.withValues(alpha: 0.12),
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Ответ сервера: ${result['status'] ?? 'получен'}',
-                    style: const TextStyle(fontWeight: FontWeight.bold),
-                  ),
-                  if (result['message'] != null) ...[
-                    const SizedBox(height: 6),
-                    Text(result['message'].toString()),
-                  ],
-                ],
+            color: const Color(0xFF17243A),
+            child: const ListTile(
+              leading: Icon(Icons.info_outline, color: Colors.lightBlueAccent),
+              title: Text('Это предварительная проверка'),
+              subtitle: Text(
+                'История ДТП, ограничения и другие юридически значимые сведения проверяются в полном отчёте.',
               ),
             ),
           ),
-
-          if (result['precheck'] != null) ...[
-            Card(
-              color: const Color(0xFF17243A),
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Row(
-                      children: [
-                        Icon(Icons.fact_check_outlined, color: Colors.lightBlueAccent),
-                        SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            'Предварительная проверка ApiPoint',
-                            style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      'Стоимость запроса для AutoCheck: ${result['provider_price_rub'] ?? '—'} ₽',
-                      style: const TextStyle(color: Colors.white70, fontSize: 12),
-                    ),
-                    const SizedBox(height: 10),
-                    SelectableText(
-                      const JsonEncoder.withIndent('  ').convert(result['precheck']),
-                      style: const TextStyle(fontSize: 12, height: 1.4),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 12),
-          ],
 
           _buildRiskSummary(report),
 
