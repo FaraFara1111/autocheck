@@ -1145,6 +1145,8 @@ class ReportScreen extends StatelessWidget {
     final volume = firstValue(['Volume', 'volume']);
     final horsePower = firstValue(['HorsePower', 'horsePower', 'power']);
     final imageUrl = firstValue(['Image', 'image']);
+    final displayVin = vin.isNotEmpty ? vin : (firstValue(['Vin', 'VIN', 'vin']) ?? '');
+    final displayPlate = plate.isNotEmpty ? plate : (firstValue(['Number', 'number']) ?? '');
 
     return Scaffold(
       appBar: AppBar(
@@ -1229,8 +1231,8 @@ class ReportScreen extends StatelessWidget {
                         style: const TextStyle(color: Colors.white70),
                       ),
                       const Divider(height: 24),
-                      if (plate.isNotEmpty) _vehicleInfoRow('Госномер', plate),
-                      if (vin.isNotEmpty) _vehicleInfoRow('VIN', vin),
+                      if (displayPlate.isNotEmpty) _vehicleInfoRow('Госномер', displayPlate),
+                      if (displayVin.isNotEmpty) _vehicleInfoRow('VIN', displayVin),
                       if (volume != null) _vehicleInfoRow('Объём двигателя', '$volume см³'),
                       if (horsePower != null) _vehicleInfoRow('Мощность', '$horsePower л.с.'),
                     ],
