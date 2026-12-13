@@ -83,13 +83,32 @@ def _key_token(value: Any) -> str:
     return "".join(char for char in str(value).casefold() if char.isalnum())
 
 
+_APIPOINT_META_KEYS = {
+    "error", "status", "message", "task", "msg", "startrequest",
+    "completerequest", "requestparams", "issrvavail", "needupdate",
+    "creadate", "createdate", "previous", "previos",
+}
+_EMPTY_SENTINEL_VALUES = {"0001-01-01", "0001-01-01t00:00:00", "0001-01-01t00:00:00z"}
+
+
 def _meaningful(value: Any) -> bool:
+    """Return True only for actual report values, not ApiPoint status envelopes."""
     if value is None or value == "" or value == [] or value == {}:
         return False
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, (int, float)):
+        return value != 0
+    if isinstance(value, str):
+        return value.strip().casefold() not in _EMPTY_SENTINEL_VALUES
     if isinstance(value, dict):
         if value.get("error") is True:
             return False
-        return any(_meaningful(item) for key, item in value.items() if key not in {"error", "status", "message"})
+        return any(
+            _meaningful(item)
+            for key, item in value.items()
+            if _key_token(key) not in _APIPOINT_META_KEYS
+        )
     if isinstance(value, list):
         return any(_meaningful(item) for item in value)
     return True
@@ -111,6 +130,17 @@ def _find_named_value(payload: Any, accepted: tuple[str, ...]) -> Any:
             if found is not None:
                 return found
     return None
+
+
+def apipoint_report_has_data(payload: Any) -> bool:
+    """Whether at least one recognized report section contains substantive data."""
+    if not isinstance(payload, dict):
+        return False
+    for aliases in APIPOINT_SECTION_KEYS.values():
+        raw = _find_named_value(payload, aliases)
+        if _meaningful(raw):
+            return True
+    return False
 
 
 def normalize_apipoint_report(
