@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:flutter/material.dart';
 
 import '../services/auth_api.dart';
@@ -21,8 +19,160 @@ class FullReportAction extends StatefulWidget {
 class _FullReportActionState extends State<FullReportAction> {
   bool _loading = false;
 
+  String _sectionLabel(String key) {
+    const labels = {
+      'owners': 'История регистрации и владельцы',
+      'accidents': 'ДТП',
+      'restrictions': 'Ограничения и розыск',
+      'pledge': 'Залоги',
+      'mileage': 'История пробега',
+      'technical_inspections': 'Техосмотры',
+      'insurance': 'Страхование',
+      'taxi': 'Использование в такси',
+      'ads': 'История объявлений',
+    };
+    return labels[key] ?? key;
+  }
+
+  String _statusLabel(dynamic status) {
+    switch (status) {
+      case 'found':
+        return 'Найдены сведения';
+      case 'not_found':
+        return 'Записей не найдено';
+      case 'error':
+        return 'Ошибка источника';
+      case 'not_connected':
+        return 'Источник не подключён';
+      default:
+        return 'Статус не определён';
+    }
+  }
+
+  Color _statusColor(dynamic status) {
+    switch (status) {
+      case 'found':
+        return Colors.orangeAccent;
+      case 'not_found':
+        return Colors.greenAccent;
+      case 'error':
+        return Colors.redAccent;
+      default:
+        return Colors.white60;
+    }
+  }
+
+  Future<void> _showReport(Map<String, dynamic> result) async {
+    final report = result['report'] is Map
+        ? Map<String, dynamic>.from(result['report'] as Map)
+        : <String, dynamic>{};
+    final vehicle = report['vehicle'] is Map
+        ? Map<String, dynamic>.from(report['vehicle'] as Map)
+        : <String, dynamic>{};
+    final sections = report['sections'] is Map
+        ? Map<String, dynamic>.from(report['sections'] as Map)
+        : <String, dynamic>{};
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Полный отчёт AutoCheck'),
+        content: SizedBox(
+          width: 560,
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  [
+                    vehicle['make']?.toString(),
+                    vehicle['model']?.toString(),
+                    vehicle['year']?.toString(),
+                  ].where((value) => value != null && value.isNotEmpty).join(' • ').isEmpty
+                      ? 'Автомобиль: ${widget.vin.isNotEmpty ? widget.vin : widget.plate}'
+                      : [
+                          vehicle['make']?.toString(),
+                          vehicle['model']?.toString(),
+                          vehicle['year']?.toString(),
+                        ].where((value) => value != null && value.isNotEmpty).join(' • '),
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                  'Результаты ниже отражают только те сведения, которые вернули подключённые источники.',
+                  style: TextStyle(color: Colors.white70, fontSize: 12),
+                ),
+                const SizedBox(height: 12),
+                if (sections.isEmpty)
+                  const Text('Поставщик вернул отчёт, но разделы пока не удалось распознать.')
+                else
+                  ...sections.entries.map((entry) {
+                    final section = entry.value is Map
+                        ? Map<String, dynamic>.from(entry.value as Map)
+                        : <String, dynamic>{};
+                    final status = section['status'];
+                    final data = section['data'];
+                    return Card(
+                      margin: const EdgeInsets.only(bottom: 8),
+                      child: ExpansionTile(
+                        tilePadding: const EdgeInsets.symmetric(horizontal: 12),
+                        childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                        title: Text(_sectionLabel(entry.key)),
+                        subtitle: Text(
+                          _statusLabel(status),
+                          style: TextStyle(color: _statusColor(status), fontSize: 12),
+                        ),
+                        children: [
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                              section['message']?.toString() ??
+                                  'Дополнительная информация отсутствует.',
+                              style: const TextStyle(color: Colors.white70, fontSize: 12),
+                            ),
+                          ),
+                          if (data != null) ...[
+                            const SizedBox(height: 8),
+                            Align(
+                              alignment: Alignment.centerLeft,
+                              child: SelectableText(
+                                data.toString(),
+                                style: const TextStyle(fontSize: 12),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    );
+                  }),
+                const SizedBox(height: 8),
+                Text(
+                  'Списано проверок: 1. Остаток: ${(result['wallet'] is Map ? (result['wallet'] as Map)['total_checks'] : null) ?? 'не получен'}',
+                  style: const TextStyle(color: Colors.white70, fontSize: 12),
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Закрыть'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _requestReport() async {
     if (_loading) return;
+    if (widget.vin.isEmpty && widget.plate.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Не найден VIN или госномер автомобиля')),
+      );
+      return;
+    }
     setState(() => _loading = true);
     try {
       final result = await AuthApi.fullReport(
@@ -30,28 +180,7 @@ class _FullReportActionState extends State<FullReportAction> {
         plate: widget.plate.isEmpty ? null : widget.plate,
       );
       if (!mounted) return;
-      final report = result['report'];
-      await showDialog<void>(
-        context: context,
-        builder: (dialogContext) => AlertDialog(
-          title: const Text('Полный отчёт получен'),
-          content: SizedBox(
-            width: 520,
-            child: SingleChildScrollView(
-              child: SelectableText(
-                const JsonEncoder.withIndent('  ').convert(report ?? result),
-                style: const TextStyle(fontSize: 12),
-              ),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('Закрыть'),
-            ),
-          ],
-        ),
-      );
+      await _showReport(result);
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -65,13 +194,13 @@ class _FullReportActionState extends State<FullReportAction> {
   @override
   Widget build(BuildContext context) {
     return Card(
-      color: Colors.blue.withValues(alpha: 0.15),
+      color: const Color(0xFF17243A),
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.all(18),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Icon(Icons.lock_open, size: 40, color: Colors.blue),
+            const Icon(Icons.verified_user_outlined, size: 38, color: Colors.lightBlueAccent),
             const SizedBox(height: 10),
             const Text(
               'Полный отчёт AutoCheck',
@@ -80,8 +209,15 @@ class _FullReportActionState extends State<FullReportAction> {
             ),
             const SizedBox(height: 8),
             const Text(
-              'Подробная история автомобиля из ApiPoint. Для получения отчёта нужна доступная проверка на балансе.',
+              'Расширенная история автомобиля: регистрация, ДТП, ограничения, залоги, пробег и другие доступные сведения.',
               textAlign: TextAlign.center,
+              style: TextStyle(color: Colors.white70),
+            ),
+            const SizedBox(height: 12),
+            const Text(
+              'Стоимость для пользователя — 180 ₽. Получение отчёта сейчас доступно при наличии одной проверки на балансе. Онлайн-оплата ещё не подключена.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Colors.white54, fontSize: 12),
             ),
             const SizedBox(height: 14),
             ElevatedButton.icon(
@@ -92,14 +228,14 @@ class _FullReportActionState extends State<FullReportAction> {
                       height: 18,
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
-                  : const Icon(Icons.description),
-              label: Text(_loading ? 'Формируем отчёт…' : 'Получить полный отчёт'),
+                  : const Icon(Icons.description_outlined),
+              label: Text(_loading ? 'Запрашиваем отчёт…' : 'Получить полный отчёт'),
             ),
             const SizedBox(height: 6),
             const Text(
-              'Списание одной проверки происходит только после получения непустого отчёта. Вызов ApiPoint платный для владельца сервиса.',
+              'Проверка списывается с баланса только после успешного получения непустого отчёта.',
               textAlign: TextAlign.center,
-              style: TextStyle(color: Colors.white60, fontSize: 11),
+              style: TextStyle(color: Colors.white54, fontSize: 11),
             ),
           ],
         ),
