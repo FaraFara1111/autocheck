@@ -1140,7 +1140,6 @@ class ReportScreen extends StatelessWidget {
     final make = vehicle['make']?.toString() ?? firstValue(['Marka', 'make', 'brand']);
     final model = vehicle['model']?.toString() ?? firstValue(['Model', 'model']);
     final year = vehicle['year']?.toString() ?? firstValue(['Year', 'year']);
-    final category = vehicle['category']?.toString() ?? firstValue(['Category', 'category']);
     final color = firstValue(['Color', 'color']);
     final volume = firstValue(['Volume', 'volume']);
     final horsePower = firstValue(['HorsePower', 'horsePower', 'power']);
@@ -1241,56 +1240,6 @@ class ReportScreen extends StatelessWidget {
               ],
             ),
           ),
-          Card(
-  elevation: 3,
-  child: Padding(
-    padding: const EdgeInsets.all(16),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Text(
-          'Характеристики автомобиля',
-          style: TextStyle(
-            fontSize: 19,
-            fontWeight: FontWeight.bold,
-          ),
-        ),
-        const Divider(height: 25),
-        if (category != null && category.isNotEmpty)
-          ListTile(
-            leading: const Icon(Icons.category),
-            title: const Text('Тип кузова / категория'),
-            subtitle: Text(category),
-          ),
-        if (make != null && make.isNotEmpty)
-          ListTile(
-            leading: const Icon(Icons.directions_car),
-            title: const Text('Марка'),
-            subtitle: Text(make),
-          ),
-        if (model != null && model.isNotEmpty)
-          ListTile(
-            leading: const Icon(Icons.car_rental),
-            title: const Text('Модель'),
-            subtitle: Text(model),
-          ),
-        if (year != null && year.isNotEmpty)
-          ListTile(
-            leading: const Icon(Icons.calendar_today),
-            title: const Text('Год выпуска'),
-            subtitle: Text(year),
-          ),
-        if (color != null && color.isNotEmpty)
-          ListTile(
-            leading: const Icon(Icons.palette_outlined),
-            title: const Text('Цвет'),
-            subtitle: Text(color),
-          ),
-      ],
-    ),
-  ),
-),
-
           Card(
             color: const Color(0xFF17243A),
             child: const ListTile(
