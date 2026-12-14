@@ -25,22 +25,27 @@ class TelegramBotStorageTests(unittest.TestCase):
         self.assertEqual(first, "telegram:12345")
         self.assertEqual(first, second)
 
-    def test_stars_payment_credits_wallet_once_per_charge_id(self):
+    def test_paid_report_charge_is_recorded_once(self):
         self.assertTrue(
-            telegram_bot._credit_paid_check(
-                account_id="telegram:12345",
+            telegram_bot._record_report_charge(
                 charge_id="charge-unique-1",
+                order_id="order-1",
+                account_id="telegram:12345",
+            )
+        )
+        self.assertTrue(
+            telegram_bot._record_report_charge(
+                charge_id="charge-unique-1",
+                order_id="order-1",
+                account_id="telegram:12345",
             )
         )
         self.assertFalse(
-            telegram_bot._credit_paid_check(
-                account_id="telegram:12345",
+            telegram_bot._record_report_charge(
                 charge_id="charge-unique-1",
+                order_id="order-2",
+                account_id="telegram:12345",
             )
-        )
-        self.assertEqual(
-            wallet.get_wallet_balance(account_id="telegram:12345")["paid_checks"],
-            1,
         )
 
     def test_webhook_secret_must_be_configured_and_match(self):
