@@ -1,4 +1,4 @@
-"""ApiPoint adapter using the documented reportjson workflow.
+"""ApiPoint adapter using the documented fullapi JSON aggregate.
 
 The API token is read only from APIPOINT_API_KEY. Never commit credentials.
 """
@@ -7,7 +7,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import time
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -16,7 +15,7 @@ from .base import ProviderNotConfigured, ProviderError, VehicleReportProvider
 
 API_URL = "https://apipoint.ru/api/call"
 VIN_PATTERN = re.compile(r"^[A-HJ-NPR-Z0-9]{17}$")
-PLATE_PATTERN = re.compile(r"^[АВЕКМНОРСТУХ]\d{3}[АВЕКМНОРСТУХ]{2}\d{2,3}$")
+PLATE_PATTERN = re.compile(r"^[АВЕКМНОРСТУХ]\\d{3}[АВЕКМНОРСТУХ]{2}\\d{2,3}$")
 
 
 class ApiPointProvider(VehicleReportProvider):
@@ -25,8 +24,6 @@ class ApiPointProvider(VehicleReportProvider):
     def __init__(self) -> None:
         self.api_key = os.getenv("APIPOINT_API_KEY", "").strip()
         self.timeout = max(5, int(os.getenv("APIPOINT_TIMEOUT_SECONDS", "30")))
-        self.max_wait_seconds = max(30, min(600, int(os.getenv("APIPOINT_REPORT_MAX_WAIT_SECONDS", "300"))))
-        self.poll_interval_seconds = max(5, min(30, int(os.getenv("APIPOINT_POLL_INTERVAL_SECONDS", "10"))))
 
     def status(self) -> dict[str, Any]:
         configured = bool(self.api_key)
@@ -68,11 +65,13 @@ class ApiPointProvider(VehicleReportProvider):
         if not isinstance(data, dict):
             raise ProviderError("ApiPoint вернул неожиданный формат ответа")
         if data.get("status") not in (None, 200, "200"):
-            raise ProviderError(f"ApiPoint отклонил запрос: {data.get('message') or data.get('error') or data.get('status')}")
+            raise ProviderError(
+                f"ApiPoint отклонил запрос: {data.get('message') or data.get('error') or data.get('status')}"
+            )
         return data
 
     @staticmethod
-    def _source_result(data: dict[str, Any], source: str = "reportjson") -> dict[str, Any]:
+    def _source_result(data: dict[str, Any], source: str) -> dict[str, Any]:
         result = data.get("result")
         if not isinstance(result, dict) or not isinstance(result.get(source), dict):
             raise ProviderError(f"ApiPoint не вернул блок {source}")
@@ -118,6 +117,7 @@ class ApiPointProvider(VehicleReportProvider):
         return resolved
 
     def get_report(self, *, vin: str | None = None, plate: str | None = None) -> dict[str, Any]:
+        """Fetch ApiPoint's documented fullapi aggregate JSON report (25 RUB)."""
         normalized_vin = (vin or "").strip().upper()
         normalized_plate = (plate or "").replace(" ", "").replace("-", "").upper()
         if normalized_vin and not VIN_PATTERN.fullmatch(normalized_vin):
@@ -125,36 +125,18 @@ class ApiPointProvider(VehicleReportProvider):
         if not normalized_vin and not PLATE_PATTERN.fullmatch(normalized_plate):
             raise ValueError("Укажите корректный VIN или российский госномер")
 
-        # reportjson accepts VIN or frame; resolve a plate to VIN first.
         report_vin = normalized_vin or self._resolve_vin(normalized_plate)
-        created = self._call({"sources": "reportjson", "mode": "create", "vin": report_vin})
-        task = self._source_result(created).get("Task")
-        if not isinstance(task, dict) or not task.get("ID"):
-            raise ProviderError("ApiPoint не вернул идентификатор задачи отчёта")
-        task_id = task["ID"]
-
-        deadline = time.monotonic() + self.max_wait_seconds
-        while time.monotonic() < deadline:
-            checked = self._call({"sources": "reportjson", "mode": "check", "id": task_id})
-            task_state = self._source_result(checked).get("Task")
-            if not isinstance(task_state, dict):
-                raise ProviderError("ApiPoint вернул некорректный статус задачи")
-            if task_state.get("Error") or task_state.get("Status") in (2, 3, 4, "Failed", "Error", "failed", "error"):
-                raise ProviderError("ApiPoint не смог сформировать автомобильный отчёт")
-            if task_state.get("Status") in (1, "1", "Completed", "completed"):
-                result = self._call({"sources": "reportjson", "mode": "result", "id": task_id})
-                report_data = self._source_result(result)
-                if report_data.get("Error"):
-                    raise ProviderError("ApiPoint вернул ошибку при получении отчёта")
-                if isinstance(report_data.get("Task"), dict) and report_data["Task"].get("Status") != 1:
-                    raise ProviderError("ApiPoint ещё не завершил формирование отчёта")
-                return {
-                    "provider": self.name,
-                    "task_id": task_id,
-                    "vin": report_vin,
-                    "plate": normalized_plate or None,
-                    "price": result.get("price"),
-                    "report": report_data,
-                }
-            time.sleep(self.poll_interval_seconds)
-        raise ProviderError("ApiPoint ещё формирует отчёт. Попробуйте запросить результат позже.")
+        response = self._call({"sources": "fullapi", "vin": report_vin})
+        source = self._source_result(response, "fullapi")
+        result = source.get("result")
+        if not isinstance(result, dict) or not isinstance(result.get("vininfo"), dict):
+            raise ProviderError("ApiPoint не вернул содержательные данные fullapi")
+        if result.get("status") in (0, 1, 2, "0", "1", "2"):
+            raise ProviderError("ApiPoint ещё не завершил формирование fullapi отчёта")
+        return {
+            "provider": self.name,
+            "vin": report_vin,
+            "plate": normalized_plate or None,
+            "price": response.get("price"),
+            "report": {"fullapi": source},
+        }
