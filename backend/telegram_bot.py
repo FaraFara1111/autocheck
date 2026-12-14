@@ -517,6 +517,33 @@ def process_next_report_job() -> bool:
                WHERE status='processing' AND updated_at < ?""",
             (_now(), datetime.fromtimestamp(time.time() - 900, timezone.utc).isoformat()),
         )
+        refund_job = db.execute(
+            """SELECT * FROM telegram_report_jobs
+               WHERE status='failed' AND error LIKE '%refund pending:%'
+               ORDER BY updated_at LIMIT 1"""
+        ).fetchone()
+        if refund_job:
+            db.execute(
+                "UPDATE telegram_report_jobs SET status='processing', updated_at=? WHERE order_id=?",
+                (_now(), refund_job["order_id"]),
+            )
+            db.commit()
+            try:
+                _refund_paid_order(refund_job)
+                with _connect() as refund_db:
+                    refund_db.execute(
+                        "UPDATE telegram_report_jobs SET status='refunded', updated_at=? WHERE order_id=?",
+                        (_now(), refund_job["order_id"]),
+                    )
+                send_message(refund_job["chat_id"], "Возврат Stars по вашему заказу выполнен.")
+            except Exception as refund_error:
+                with _connect() as refund_db:
+                    refund_db.execute(
+                        "UPDATE telegram_report_jobs SET status='failed', error=?, updated_at=? WHERE order_id=?",
+                        (f"refund pending: {str(refund_error)[:350]}", _now(), refund_job["order_id"]),
+                    )
+            return True
+
         job = db.execute(
             "SELECT * FROM telegram_report_jobs WHERE status='queued' AND order_id NOT LIKE 'pending:%' ORDER BY created_at LIMIT 1"
         ).fetchone()
