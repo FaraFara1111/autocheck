@@ -9,6 +9,7 @@ on:
   pull_request:
     branches:
       - main
+      - fix/apipoint-report-and-sqlite-cleanup
 
 jobs:
   backend-tests:
