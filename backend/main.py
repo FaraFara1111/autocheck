@@ -12,7 +12,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, field_validator, model_validator
 
 try:
-    from .report import build_empty_report, normalize_apipoint_report
+    from .report import apipoint_report_has_data, build_empty_report, normalize_apipoint_report
     from .providers import get_provider, get_provider_status
     from .providers.base import ProviderError, ProviderNotConfigured
     from .wallet_charges import consume_check
@@ -22,7 +22,7 @@ try:
     from .admin import get_admin_overview, list_users, adjust_user_wallet, admin_create_promo
 except ImportError:
     # Also supports running Uvicorn from inside the backend folder.
-    from report import build_empty_report, normalize_apipoint_report
+    from report import apipoint_report_has_data, build_empty_report, normalize_apipoint_report
     from providers import get_provider, get_provider_status
     from providers.base import ProviderError, ProviderNotConfigured
     from wallet_charges import consume_check
@@ -348,17 +348,7 @@ def check_car_full(
         ) from error
 
     report_data = provider_result.get("report") if isinstance(provider_result, dict) else None
-    metadata_keys = {
-        "Task", "Msg", "StartRequest", "CompleteRequest", "Error", "RequestParams"
-    }
-    meaningful_report = (
-        {key: value for key, value in report_data.items() if key not in metadata_keys}
-        if isinstance(report_data, dict)
-        else {}
-    )
-    if not meaningful_report or not any(
-        value not in (None, "", [], {}) for value in meaningful_report.values()
-    ):
+    if not apipoint_report_has_data(report_data):
         raise HTTPException(
             status_code=502,
             detail="Поставщик не вернул содержательные данные отчёта; проверка не списана",
@@ -369,16 +359,16 @@ def check_car_full(
         vin=provider_result.get("vin") or car.vin,
         plate=provider_result.get("plate") or car.plate,
     )
-    recognized_sections = [
+    reportable_sections = [
         section
         for section in normalized_report.get("sections", {}).values()
         if isinstance(section, dict)
-        and section.get("status") in {"found", "not_found", "error"}
+        and section.get("status") in {"found", "not_found"}
     ]
-    if not recognized_sections:
+    if not reportable_sections:
         raise HTTPException(
             status_code=502,
-            detail="Не удалось разобрать данные полного отчёта поставщика; проверка не списана",
+            detail="Не удалось подтвердить содержательные разделы отчёта; проверка не списана",
         )
 
     try:
