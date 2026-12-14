@@ -23,3 +23,5 @@ jobs:
         run: flutter pub get
       - name: Build web release
         run: flutter build web --release
+      - name: Build production Docker image
+        run: docker build --tag autocheck-web-test .
