@@ -8,6 +8,7 @@ from collections import defaultdict, deque
 
 
 from fastapi import Depends, FastAPI, HTTPException, Request, status
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -180,6 +181,11 @@ def require_admin(account=Depends(current_account)):
 
 @app.get("/")
 def home():
+    # Prefer the Flutter web entry point when the production image includes it.
+    web_index = os.path.join(os.path.dirname(os.path.dirname(__file__)), "build", "web", "index.html")
+    if os.path.isfile(web_index):
+        return FileResponse(web_index)
+    # Keep the API health landing response for backend-only deployments.
     return {"status": "online", "project": "AutoCheck", "api_version": app.version}
 
 
