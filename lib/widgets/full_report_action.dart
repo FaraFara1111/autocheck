@@ -160,6 +160,11 @@ class _FullReportActionState extends State<FullReportAction> {
                 if (vehicle['color'] != null) Text('Цвет: ${vehicle["color"]}'),
                 if (vehicle['engine_volume'] != null) Text('Объём двигателя: ${vehicle["engine_volume"]} см³'),
                 if (vehicle['engine_power'] != null) Text('Мощность двигателя: ${vehicle["engine_power"]} л.с.'),
+                if (vehicle['engine_number'] != null) Text('Номер двигателя: ${vehicle["engine_number"]}'),
+                if (vehicle['engine_type'] != null) Text('Тип двигателя: ${vehicle["engine_type"]}'),
+                if (vehicle['gear_type'] != null) Text('Привод: ${vehicle["gear_type"]}'),
+                if (vehicle['transmission'] != null) Text('Коробка передач: ${vehicle["transmission"]}'),
+                if (vehicle['pts'] != null) Text('ПТС: ${vehicle["pts"]}'),
                 if (vehicle['category'] != null) Text('Тип ТС: ${vehicle["category"]}'),
                 const SizedBox(height: 8),
                 const Text(
