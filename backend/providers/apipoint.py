@@ -15,7 +15,7 @@ from .base import ProviderNotConfigured, ProviderError, VehicleReportProvider
 
 API_URL = "https://apipoint.ru/api/call"
 VIN_PATTERN = re.compile(r"^[A-HJ-NPR-Z0-9]{17}$")
-PLATE_PATTERN = re.compile(r"^[АВЕКМНОРСТУХ]\\d{3}[АВЕКМНОРСТУХ]{2}\\d{2,3}$")
+PLATE_PATTERN = re.compile(r"^[АВЕКМНОРСТУХ]\d{3}[АВЕКМНОРСТУХ]{2}\d{2,3}$")
 
 
 class ApiPointProvider(VehicleReportProvider):
