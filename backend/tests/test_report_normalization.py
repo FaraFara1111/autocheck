@@ -46,6 +46,25 @@ class ApiPointReportNormalizationTests(unittest.TestCase):
         self.assertEqual(report["sections"]["customs"]["status"], "found")
         self.assertEqual(report["sections"]["utilization"]["status"], "found")
         self.assertEqual(report["sections"]["technical_inspections"]["status"], "found")
+    def test_maps_documented_fullapi_aggregate_shape(self):
+        report = normalize_apipoint_report({
+            "fullapi": {"error": False, "result": {"vininfo": {
+                "reghistory": {
+                    "markaModel": "ФОРД ФОКУС", "marka": "FORD", "year": "2001",
+                    "color": "КРАСНЫЙ", "engineVolume": "1498.0", "enginePower": "149.6",
+                    "ownerShipPeriod": [{"from": "31.12.1998", "to": "31.12.2000", "ownerType": "Физическое лицо"}],
+                },
+                "dtp": {"hasDtp": True, "accident": [{"type": "Столкновение"}]},
+                "restrict": {"hasRestrict": True, "records": [{"type": "Запрет на снятие с учета"}]},
+            }}}
+        })
+        self.assertEqual(report["vehicle"]["make"], "FORD")
+        self.assertEqual(report["vehicle"]["model"], "ФОКУС")
+        self.assertEqual(report["vehicle"]["year"], "2001")
+        self.assertEqual(report["vehicle"]["engine_volume"], "1498.0")
+        self.assertEqual(report["sections"]["owners"]["status"], "found")
+        self.assertEqual(report["sections"]["accidents"]["status"], "found")
+        self.assertEqual(report["sections"]["restrictions"]["status"], "found")
     def test_does_not_mark_unknown_sections_as_clean(self):
         report = normalize_apipoint_report({"opaque_provider_section": {"value": 1}})
         self.assertEqual(report["sections"]["accidents"]["status"], "not_connected")
