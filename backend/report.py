@@ -68,17 +68,34 @@ def build_empty_report(
 # report endpoint's complete result schema is not published in the docs, so
 # unknown sections are preserved as raw data rather than guessed.
 APIPOINT_SECTION_KEYS = {
-    "owners": ("owners", "ownership", "gibddhistory", "regperiods"),
+    "owners": ("owners", "ownership", "gibddhistory", "regperiods", "periods"),
     "accidents": ("accidents", "dtp"),
     "restrictions": ("restrictions", "restrict"),
-    "pledge": ("pledge", "pledges", "zalog", "fnp"),
+    "pledge": ("pledge", "pledges", "zalog", "zalogvin", "fnp", "leasing"),
     "mileage": ("mileage", "probeg", "probeg2"),
     "technical_inspections": ("technical_inspections", "servicemaintenance", "eaistobyvinorgosnum"),
     "insurance": ("insurance", "osago"),
     "taxi": ("taxi", "taxiusage"),
-    "ads": ("ads", "avito", "autoru", "saleads"),
+    "ads": ("ads", "avito", "autoru", "saleads", "announcements"),
 }
 
+
+def _decode_json_values(value: Any) -> Any:
+    """Decode JSON-encoded strings nested in ApiPoint report sections."""
+    if isinstance(value, dict):
+        return {key: _decode_json_values(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_decode_json_values(item) for item in value]
+    if isinstance(value, str):
+        candidate = value.strip()
+        if candidate.startswith("{") or candidate.startswith("["):
+            try:
+                decoded = json.loads(candidate)
+            except (json.JSONDecodeError, TypeError):
+                return value
+            if isinstance(decoded, (dict, list)):
+                return _decode_json_values(decoded)
+    return value
 
 def _key_token(value: Any) -> str:
     return "".join(char for char in str(value).casefold() if char.isalnum())
@@ -126,6 +143,8 @@ def normalize_apipoint_report(
     report-result example. Unknown or differently named sections therefore
     remain available in provider_raw and are not marked as clean.
     """
+    payload = _decode_json_values(payload)
+
     vehicle: dict[str, Any] = {
         "make": None,
         "model": None,
