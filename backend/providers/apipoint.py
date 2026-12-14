@@ -71,19 +71,25 @@ class ApiPointProvider(VehicleReportProvider):
         return data
 
     @staticmethod
+    def _normalize_plate(value: str | None) -> str:
+        """Normalize Russian plates typed with either Cyrillic or Latin keys."""
+        return (value or "").replace(" ", "").replace("-", "").upper().translate(PLATE_TRANSLATION)
+
+    @staticmethod
     def _source_result(data: dict[str, Any], source: str) -> dict[str, Any]:
         result = data.get("result")
         if not isinstance(result, dict) or not isinstance(result.get(source), dict):
             raise ProviderError(f"ApiPoint не вернул блок {source}")
         source_result = result[source]
-        if source_result.get("error") is True:
+        error_flag = source_result.get("error")
+        if error_flag is True or error_flag == 1 or (isinstance(error_flag, str) and error_flag.strip().casefold() in {"true", "1", "yes"}):
             raise ProviderError(source_result.get("message") or f"ApiPoint вернул ошибку источника {source}")
         return source_result
 
     def get_precheck(self, *, vin: str | None = None, plate: str | None = None) -> dict[str, Any]:
         """Run ApiPoint's paid 2.10 RUB preliminary check by VIN or plate."""
         normalized_vin = (vin or "").strip().upper()
-        normalized_plate = (plate or "").replace(" ", "").replace("-", "").upper()
+        normalized_plate = self._normalize_plate(plate)
         if normalized_vin and not VIN_PATTERN.fullmatch(normalized_vin):
             raise ValueError("Некорректный VIN")
         if not normalized_vin and not PLATE_PATTERN.fullmatch(normalized_plate):
@@ -110,9 +116,10 @@ class ApiPointProvider(VehicleReportProvider):
 
     def _resolve_vin(self, plate: str) -> str:
         data = self._call({"sources": "number2vin", "gosnomer": plate})
-        source = data.get("result", {}).get("number2vin", {})
-        resolved = source.get("result", {}).get("vin")
-        if source.get("error") is not False or not isinstance(resolved, str) or not VIN_PATTERN.fullmatch(resolved):
+        source = self._source_result(data, "number2vin")
+        result = source.get("result")
+        resolved = result.get("vin") if isinstance(result, dict) else None
+        if not isinstance(resolved, str) or not VIN_PATTERN.fullmatch(resolved):
             raise ProviderError("ApiPoint не смог определить VIN по госномеру")
         return resolved
 
