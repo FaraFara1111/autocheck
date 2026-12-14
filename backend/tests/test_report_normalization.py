@@ -29,7 +29,8 @@ class ApiPointReportNormalizationTests(unittest.TestCase):
         self.assertEqual(report["vehicle"]["model"], "2110")
         self.assertEqual(report["vehicle"]["year"], "2005")
         self.assertEqual(report["sections"]["owners"]["status"], "found")
-        self.assertEqual(report["sections"]["owners"]["data"][0]["ownerType"], "физическое лицо")
+        self.assertEqual(report["sections"]["owners"]["data"]["result"]["RequestResult"]["periods"][0]["ownerType"], "физическое лицо")
+
     def test_does_not_mark_unknown_sections_as_clean(self):
         report = normalize_apipoint_report({"opaque_provider_section": {"value": 1}})
         self.assertEqual(report["sections"]["accidents"]["status"], "not_connected")
