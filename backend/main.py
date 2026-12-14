@@ -8,6 +8,7 @@ from collections import defaultdict, deque
 
 
 from fastapi import Depends, FastAPI, HTTPException, Request, status
+from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, field_validator, model_validator
@@ -507,3 +508,9 @@ async def telegram_webhook(request: Request):
     except Exception as error:
         raise HTTPException(status_code=500, detail="Telegram update processing failed") from error
     return {"ok": True}
+
+
+# Serve the Flutter web client from the same origin as the API.
+# API routes above take precedence; this mount handles the web app and SPA routes.
+_web_build_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "build", "web")
+app.mount("/", StaticFiles(directory=_web_build_dir, html=True, check_dir=False), name="web")
