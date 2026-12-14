@@ -33,6 +33,13 @@ class _PostgresConnection:
         return sql.replace("?", "%s")
 
     def execute(self, statement: str, parameters: Any = ()):
+        # SQLite's BEGIN IMMEDIATE serializes wallet mutations before reading balances.
+        # PostgreSQL has no equivalent; use a transaction-scoped advisory lock so
+        # existing read/modify/write flows keep their atomic behavior across workers.
+        if statement.strip().upper() == "BEGIN IMMEDIATE":
+            self._connection.execute("BEGIN")
+            self._connection.execute("SELECT pg_advisory_xact_lock(71420261214)")
+            return self._connection.execute("SELECT 1")
         return self._connection.execute(self._sql(statement), parameters)
 
     def executescript(self, script: str) -> None:
