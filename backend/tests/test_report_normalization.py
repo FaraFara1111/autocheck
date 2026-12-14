@@ -31,6 +31,21 @@ class ApiPointReportNormalizationTests(unittest.TestCase):
         self.assertEqual(report["sections"]["owners"]["status"], "found")
         self.assertEqual(report["sections"]["owners"]["data"]["result"]["RequestResult"]["periods"][0]["ownerType"], "физическое лицо")
 
+    def test_maps_documented_apipoint_source_names(self):
+        report = normalize_apipoint_report({
+            "dtp": {"error": False, "dtpData": {"accident": [{"type": "Столкновение"}], "hasDtp": True}},
+            "restrict": {"error": False, "hasRestrict": True, "records": [{"type": "Запрет"}]},
+            "leasing": {"error": False, "result": [{"OwnerType": "Юридическое лицо"}]},
+            "customs": {"error": False, "result": [{"Country": "Республика Беларусь"}]},
+            "utilization": {"error": False, "result": {"status": "paid"}},
+            "servicemaintenance": {"error": False, "result": [{"Type": "ТО"}]},
+        })
+        self.assertEqual(report["sections"]["accidents"]["status"], "found")
+        self.assertEqual(report["sections"]["restrictions"]["status"], "found")
+        self.assertEqual(report["sections"]["leasing"]["status"], "found")
+        self.assertEqual(report["sections"]["customs"]["status"], "found")
+        self.assertEqual(report["sections"]["utilization"]["status"], "found")
+        self.assertEqual(report["sections"]["technical_inspections"]["status"], "found")
     def test_does_not_mark_unknown_sections_as_clean(self):
         report = normalize_apipoint_report({"opaque_provider_section": {"value": 1}})
         self.assertEqual(report["sections"]["accidents"]["status"], "not_connected")
