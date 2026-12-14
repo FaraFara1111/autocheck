@@ -396,7 +396,6 @@ def check_car_full(
         "provider": provider_result.get("provider"),
         "provider_price_rub": provider_result.get("price"),
         "report": normalized_report,
-        "provider_raw": report_data,
         "wallet": charge["balance"],
         "message": "Полный отчёт получен. Неопознанные поля сохранены в исходных данных поставщика.",
     }
