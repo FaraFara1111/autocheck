@@ -40,6 +40,11 @@ def build_empty_report(
         "accidents": pending_section(),
         "restrictions": pending_section(),
         "pledge": pending_section(),
+        "leasing": pending_section(),
+        "wanted": pending_section(),
+        "customs": pending_section(),
+        "utilization": pending_section(),
+        "fines": pending_section(),
         "mileage": pending_section(),
         "technical_inspections": pending_section(),
         "insurance": pending_section(),
@@ -68,15 +73,20 @@ def build_empty_report(
 # report endpoint's complete result schema is not published in the docs, so
 # unknown sections are preserved as raw data rather than guessed.
 APIPOINT_SECTION_KEYS = {
-    "owners": ("owners", "ownership", "gibddhistory", "regperiods", "periods"),
+    "owners": ("owners", "ownership", "gibddhistory", "regperiods"),
     "accidents": ("accidents", "dtp"),
     "restrictions": ("restrictions", "restrict"),
-    "pledge": ("pledge", "pledges", "zalog", "zalogvin", "fnp", "leasing"),
+    "wanted": ("wanted",),
+    "pledge": ("pledge", "pledges", "zalog", "zalogvin", "fnp"),
+    "leasing": ("leasing",),
     "mileage": ("mileage", "probeg", "probeg2"),
-    "technical_inspections": ("technical_inspections", "servicemaintenance", "eaistobyvinorgosnum"),
+    "technical_inspections": ("technical_inspections", "servicemaintenance", "eaistobyvinorgosnum", "inspection", "inspections"),
     "insurance": ("insurance", "osago"),
     "taxi": ("taxi", "taxiusage"),
     "ads": ("ads", "avito", "autoru", "saleads", "announcements"),
+    "customs": ("customs",),
+    "utilization": ("utilization",),
+    "fines": ("fines", "gai", "shtraf"),
 }
 
 
