@@ -73,7 +73,7 @@ def build_empty_report(
 # report endpoint's complete result schema is not published in the docs, so
 # unknown sections are preserved as raw data rather than guessed.
 APIPOINT_SECTION_KEYS = {
-    "owners": ("owners", "ownership", "gibddhistory", "regperiods"),
+    "owners": ("owners", "ownership", "gibddhistory", "regperiods", "ownerShipPeriod", "periods"),
     "accidents": ("accidents", "dtp"),
     "restrictions": ("restrictions", "restrict"),
     "wanted": ("wanted",),
@@ -163,11 +163,11 @@ def normalize_apipoint_report(
         "vin": vin,
         "plate": plate,
     }
-    candidate = _find_named_value(payload, ("vehicle", "RequestResult"))
+    candidate = _find_named_value(payload, ("vehicle", "RequestResult", "reghistory"))
     if isinstance(candidate, dict):
-        make = candidate.get("make") or candidate.get("brand") or candidate.get("vehicle_brand")
+        make = candidate.get("make") or candidate.get("brand") or candidate.get("vehicle_brand") or candidate.get("marka")
         model = candidate.get("model") or candidate.get("vehicle_model")
-        brand_model = candidate.get("vehicle_brandmodel")
+        brand_model = candidate.get("vehicle_brandmodel") or candidate.get("markaModel")
         if (not make or not model) and isinstance(brand_model, str):
             parts = brand_model.strip().split(maxsplit=1)
             make = make or (parts[0] if parts else None)
@@ -176,12 +176,12 @@ def normalize_apipoint_report(
             "make": make,
             "model": model,
             "year": candidate.get("year") or candidate.get("vehicle_releaseyear"),
-            "category": candidate.get("category") or candidate.get("vehicle_type_name"),
+            "category": candidate.get("category") or candidate.get("vehicle_type_name") or candidate.get("type"),
             "vin": candidate.get("vin") or candidate.get("vehicle_vin") or vin,
             "color": candidate.get("color") or candidate.get("vehicle_bodycolor"),
-            "engine_volume": candidate.get("engine_volume") or candidate.get("vehicle_enclosedvolume"),
-            "engine_power": candidate.get("engine_power") or candidate.get("vehicle_enginepower"),
-            "body_number": candidate.get("body_number") or candidate.get("vehicle_body_number"),
+            "engine_volume": candidate.get("engine_volume") or candidate.get("vehicle_enclosedvolume") or candidate.get("engineVolume"),
+            "engine_power": candidate.get("engine_power") or candidate.get("vehicle_enginepower") or candidate.get("enginePower"),
+            "body_number": candidate.get("body_number") or candidate.get("vehicle_body_number") or candidate.get("bodyNumber"),
         })
 
     sections: dict[str, Any] = {}
