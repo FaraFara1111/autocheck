@@ -14,7 +14,7 @@ class ApiPointReportNormalizationTests(unittest.TestCase):
         self.assertEqual(report["vehicle"]["vin"], "Y4K8844WXKB001247")
         self.assertEqual(report["sections"]["mileage"]["status"], "found")
         self.assertEqual(
-            report["sections"]["mileage"]["data"]["result"]["mileage"],
+            report["sections"]["mileage"]["data"]["mileage"],
             120000,
         )
 
