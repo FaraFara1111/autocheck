@@ -133,7 +133,8 @@ def verify_result_callback(
     if invoice_id != expected_invoice_id:
         raise RobokassaError("Invoice ID does not match the order")
 
-    received_sum = _amount(str(payload.get("OutSum", "")))
+    raw_out_sum = str(payload.get("OutSum", "")).strip()
+    received_sum = _amount(raw_out_sum)
     expected_sum = _amount(expected_amount)
     if Decimal(received_sum) != Decimal(expected_sum):
         raise RobokassaError("Payment amount does not match the order")
@@ -143,7 +144,9 @@ def verify_result_callback(
         raise RobokassaError("Missing ResultURL signature")
 
     shp = _shp_items({key: str(value) for key, value in payload.items() if key.startswith("Shp_")})
-    signature_parts = [received_sum, str(invoice_id), config.password2]
+    # Robokassa signs the exact OutSum representation sent in the callback;
+    # do not normalize 180.000000 to 180.00 before signature verification.
+    signature_parts = [raw_out_sum, str(invoice_id), config.password2]
     signature_parts.extend(f"{key}={value}" for key, value in shp)
     expected_signature = _digest(":".join(signature_parts), config.hash_method)
     if not hmac.compare_digest(signature, expected_signature.lower()):
