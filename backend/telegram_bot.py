@@ -636,10 +636,15 @@ def _refund_paid_order(job: Any) -> None:
                ON CONFLICT(telegram_charge_id) DO UPDATE SET status='pending', updated_at=excluded.updated_at""",
             (charge_id, _now()),
         )
-    _telegram_call("refundStarPayment", {
-        "user_id": int(intent["telegram_user_id"]),
-        "telegram_payment_charge_id": charge_id,
-    })
+    try:
+        _telegram_call("refundStarPayment", {
+            "user_id": int(intent["telegram_user_id"]),
+            "telegram_payment_charge_id": charge_id,
+        })
+    except RuntimeError as error:
+        # A retry after a process crash may encounter an already completed refund.
+        if "already refunded" not in str(error).lower() and "already been refunded" not in str(error).lower():
+            raise
     with _connect() as db:
         db.execute(
             "UPDATE telegram_refunds SET status='refunded', updated_at=?, error=NULL WHERE telegram_charge_id=?",
