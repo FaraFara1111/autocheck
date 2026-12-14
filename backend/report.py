@@ -341,6 +341,11 @@ def normalize_apipoint_report(
             "engine_volume": candidate.get("engine_volume") or candidate.get("vehicle_enclosedvolume") or candidate.get("engineVolume"),
             "engine_power": candidate.get("engine_power") or candidate.get("vehicle_enginepower") or candidate.get("enginePower"),
             "body_number": candidate.get("body_number") or candidate.get("vehicle_body_number") or candidate.get("bodyNumber"),
+            "engine_number": candidate.get("engine_number") or candidate.get("engineNumber"),
+            "engine_type": candidate.get("engine_type") or candidate.get("engineType"),
+            "gear_type": candidate.get("gear_type") or candidate.get("gearType"),
+            "transmission": candidate.get("transmission"),
+            "pts": candidate.get("pts"),
         })
 
     sections: dict[str, Any] = {}
