@@ -177,6 +177,26 @@ class _FullReportActionState extends State<FullReportAction> {
                     'Полный оригинальный отчёт сформирован Антиперекупом. В нём доступны подробные сведения, включая ДТП, залоги и пробег. Ниже можно открыть и сохранить исходный PDF.',
                     style: TextStyle(color: Colors.white70, fontSize: 12),
                   )
+                if (result['provider_pdf_url'] is String) ...[
+                  const SizedBox(height: 10),
+                  ElevatedButton.icon(
+                    onPressed: () async {
+                      try {
+                        await ReportPdfService.shareProviderPdf(
+                          result['provider_pdf_url'].toString(),
+                        );
+                      } catch (error) {
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text('Не удалось открыть оригинальный PDF: $error')),
+                          );
+                        }
+                      }
+                    },
+                    icon: const Icon(Icons.picture_as_pdf),
+                    label: const Text('Открыть оригинальный PDF'),
+                  ),
+                ]
                 else if (sections.isEmpty)
                   const Text('Поставщик вернул отчёт, но разделы пока не удалось распознать.')
                 else
@@ -229,24 +249,6 @@ class _FullReportActionState extends State<FullReportAction> {
           ),
         ),
         actions: [
-          if (result['provider_pdf_url'] is String)
-            TextButton.icon(
-              onPressed: () async {
-                try {
-                  await ReportPdfService.shareProviderPdf(
-                    result['provider_pdf_url'].toString(),
-                  );
-                } catch (error) {
-                  if (mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text('Не удалось открыть оригинальный PDF: $error')),
-                    );
-                  }
-                }
-              },
-              icon: const Icon(Icons.picture_as_pdf),
-              label: const Text('Оригинальный PDF'),
-            ),
           TextButton.icon(
             onPressed: () async {
               try {
