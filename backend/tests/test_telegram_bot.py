@@ -48,6 +48,44 @@ class TelegramBotStorageTests(unittest.TestCase):
             )
         )
 
+    def test_precheckout_accepts_only_matching_user_amount_and_xtr(self):
+        payload = telegram_bot._create_payment_intent(
+            telegram_user_id=12345,
+            account_id="telegram:12345",
+            chat_id=12345,
+            amount_stars=250,
+        )
+        with patch.object(telegram_bot, "_telegram_call") as api:
+            telegram_bot._answer_pre_checkout({
+                "id": "precheckout-1",
+                "from": {"id": 12345},
+                "invoice_payload": payload,
+                "currency": "XTR",
+                "total_amount": 250,
+            })
+            approved = api.call_args.args[1]
+            self.assertTrue(approved["ok"])
+
+            telegram_bot._answer_pre_checkout({
+                "id": "precheckout-2",
+                "from": {"id": 99999},
+                "invoice_payload": payload,
+                "currency": "XTR",
+                "total_amount": 250,
+            })
+            rejected = api.call_args.args[1]
+            self.assertFalse(rejected["ok"])
+
+    def test_vehicle_input_normalizes_russian_plate_and_vin(self):
+        self.assertEqual(
+            telegram_bot._normalize_vehicle_input("a123aa777"),
+            ("plate", "А123АА777"),
+        )
+        self.assertEqual(
+            telegram_bot._normalize_vehicle_input("XTA21100000000000"),
+            ("vin", "XTA21100000000000"),
+        )
+
     def test_webhook_secret_must_be_configured_and_match(self):
         with patch.dict(os.environ, {"TELEGRAM_WEBHOOK_SECRET": "secret-value"}):
             self.assertTrue(telegram_bot.validate_webhook_secret("secret-value"))
