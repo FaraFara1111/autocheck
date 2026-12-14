@@ -80,6 +80,16 @@ def initialize_telegram_storage() -> None:
     with _connect() as db:
         db.executescript(
             """
+            CREATE TABLE IF NOT EXISTS telegram_updates (
+                update_id INTEGER PRIMARY KEY,
+                processed_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS telegram_refunds (
+                telegram_charge_id TEXT PRIMARY KEY,
+                status TEXT NOT NULL CHECK(status IN ('pending','refunded','failed')),
+                updated_at TEXT NOT NULL,
+                error TEXT
+            );
             CREATE TABLE IF NOT EXISTS telegram_users (
                 telegram_user_id TEXT PRIMARY KEY,
                 account_id TEXT NOT NULL UNIQUE,
@@ -370,7 +380,12 @@ def _handle_successful_payment(message: dict[str, Any], telegram_user_id: int, c
         send_message(chat_id, "Платёж получен, но заказ не удалось автоматически подтвердить. Напишите в поддержку и укажите Telegram ID платежа.")
         return
 
+    if intent["status"] == "paid" and intent["telegram_charge_id"] == charge_id:
+        return
     credited = _credit_paid_check(account_id=intent["account_id"], charge_id=charge_id)
+    if not credited:
+        send_message(chat_id, "Этот платёж уже был обработан. Повторного заказа не создан.")
+        return
     initialize_telegram_storage()
     with _connect() as db:
         db.execute(
@@ -384,10 +399,7 @@ def _handle_successful_payment(message: dict[str, Any], telegram_user_id: int, c
                WHERE payload=? AND order_id=?""",
             (f"tg-{hashlib.sha256(charge_id.encode()).hexdigest()[:24]}", _now(), payload, f"pending:{payload}"),
         )
-    if credited:
-        send_message(chat_id, "Оплата Stars подтверждена. Заказ создан, начинаю формировать полный отчёт. Это может занять несколько минут.")
-    else:
-        send_message(chat_id, "Этот платёж уже был обработан. Повторного списания или заказа не создано.")
+    send_message(chat_id, "Оплата Stars подтверждена. Заказ создан, начинаю формировать полный отчёт. Это может занять несколько минут.")
 
 
 def _handle_text(message: dict[str, Any], account_id: str, telegram_user_id: int, chat_id: int) -> None:
@@ -448,17 +460,20 @@ def _handle_text(message: dict[str, Any], account_id: str, telegram_user_id: int
         )
         return
 
+    reserved = False
     try:
         remaining = reserve_daily_short_check(account_id=account_id, daily_limit=3)
+        reserved = True
         provider = get_provider()
         if provider is None or not hasattr(provider, "get_precheck"):
             raise ProviderNotConfigured("Источник краткой проверки пока не настроен.")
         result = provider.get_precheck(vin=value if kind == "vin" else None, plate=value if kind == "plate" else None)
     except Exception as error:
-        try:
-            release_daily_short_check(account_id=account_id)
-        except Exception:
-            pass
+        if reserved:
+            try:
+                release_daily_short_check(account_id=account_id)
+            except Exception:
+                pass
         if isinstance(error, ValueError):
             send_message(chat_id, str(error))
         elif isinstance(error, ProviderError):
@@ -539,12 +554,12 @@ def process_next_report_job() -> bool:
                 raise ProviderError("Поставщик не вернул PDF полного отчёта")
         else:
             raise ProviderError("Telegram-бот пока принимает только PDF-отчёты Антиперекуп")
-        consume_check(account_id=job["account_id"], idempotency_key=f"telegram-order:{job['order_id']}")
         _telegram_call("sendDocument", {
             "chat_id": job["chat_id"],
             "document": pdf_url,
             "caption": f"Полный отчёт AutoCheck готов. Заказ {job['order_id']}.",
         }, timeout=30)
+        consume_check(account_id=job["account_id"], idempotency_key=f"telegram-order:{job['order_id']}")
         with _connect() as db:
             db.execute(
                 """UPDATE telegram_report_jobs SET status='sent', provider_report_id=?, pdf_url=?, updated_at=?
@@ -552,11 +567,97 @@ def process_next_report_job() -> bool:
                 (report.get("request_id"), pdf_url, _now(), job["order_id"]),
             )
     except Exception as error:
+        try:
+            _refund_paid_order(job)
+        except Exception as refund_error:
+            with _connect() as db:
+                db.execute(
+                    "UPDATE telegram_report_jobs SET status='failed', error=?, updated_at=? WHERE order_id=?",
+                    (f"{str(error)[:250]}; refund pending: {str(refund_error)[:200]}", _now(), job["order_id"]),
+                )
+            send_message(job["chat_id"], "Не удалось завершить отчёт. Возврат Stars ожидает обработки поддержки; повторно оплачивать заказ не нужно.")
+            return True
         with _connect() as db:
             db.execute(
-                "UPDATE telegram_report_jobs SET status='failed', error=?, updated_at=? WHERE order_id=?",
+                "UPDATE telegram_report_jobs SET status='refunded', error=?, updated_at=? WHERE order_id=?",
                 (str(error)[:500], _now(), job["order_id"]),
             )
-        send_message(job["chat_id"], "Не удалось автоматически завершить заказ. Обращение передано в обработку; повторно оплачивать отчёт не нужно.")
+        send_message(job["chat_id"], "Не удалось сформировать PDF. Оплата Stars возвращена.")
         return True
+    return True
+
+
+def _refund_paid_order(job: Any) -> None:
+    initialize_telegram_storage()
+    with _connect() as db:
+        intent = db.execute(
+            "SELECT telegram_user_id, telegram_charge_id FROM telegram_payment_intents WHERE payload=?",
+            (job["payload"],),
+        ).fetchone()
+    if not intent or not intent["telegram_charge_id"]:
+        raise RuntimeError("Telegram charge ID not found for refund")
+    charge_id = intent["telegram_charge_id"]
+    with _connect() as db:
+        refund = db.execute(
+            "SELECT status FROM telegram_refunds WHERE telegram_charge_id=?",
+            (charge_id,),
+        ).fetchone()
+        if refund and refund["status"] == "refunded":
+            return
+        db.execute(
+            """INSERT INTO telegram_refunds (telegram_charge_id, status, updated_at)
+               VALUES (?, 'pending', ?)
+               ON CONFLICT(telegram_charge_id) DO UPDATE SET status='pending', updated_at=excluded.updated_at""",
+            (charge_id, _now()),
+        )
+    _telegram_call("refundStarPayment", {
+        "user_id": int(intent["telegram_user_id"]),
+        "telegram_payment_charge_id": charge_id,
+    })
+    # Revoke the wallet check credited for this payment, once only.
+    with _connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute(
+            "SELECT account_id FROM telegram_wallet_credits WHERE telegram_charge_id=?",
+            (charge_id,),
+        ).fetchone()
+        if row:
+            db.execute(
+                "UPDATE wallets SET paid_checks=CASE WHEN paid_checks>0 THEN paid_checks-1 ELSE 0 END, updated_at=? WHERE account_id=?",
+                (_now(), row["account_id"]),
+            )
+            db.execute(
+                """INSERT INTO wallet_ledger (account_id, entry_type, amount, description, created_at)
+                   VALUES (?, 'telegram_stars_refund', -1, 'Возврат Telegram Stars за невыданный отчёт', ?)""",
+                (row["account_id"], _now()),
+            )
+            db.execute("DELETE FROM telegram_wallet_credits WHERE telegram_charge_id=?", (charge_id,))
+        db.execute(
+            "UPDATE telegram_refunds SET status='refunded', updated_at=?, error=NULL WHERE telegram_charge_id=?",
+            (_now(), charge_id),
+        )
+        db.commit()
+
+
+def process_telegram_update(update: dict[str, Any]) -> bool:
+    """Deduplicate Telegram webhook retries while allowing failed updates to retry."""
+    update_id = update.get("update_id")
+    if not isinstance(update_id, int):
+        raise ValueError("Telegram update_id is required")
+    initialize_telegram_storage()
+    with _connect() as db:
+        try:
+            db.execute(
+                "INSERT INTO telegram_updates (update_id, processed_at) VALUES (?, ?)",
+                (update_id, _now()),
+            )
+        except Exception:
+            # A duplicate update has already been claimed or processed.
+            return False
+    try:
+        handle_update(update)
+    except Exception:
+        with _connect() as db:
+            db.execute("DELETE FROM telegram_updates WHERE update_id=?", (update_id,))
+        raise
     return True
