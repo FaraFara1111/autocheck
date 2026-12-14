@@ -119,7 +119,7 @@ def _meaningful(value: Any) -> bool:
     if isinstance(value, dict):
         if value.get("error") is True:
             return False
-        return any(_meaningful(item) for key, item in value.items() if key not in {"error", "status", "message"})
+        return any(_meaningful(item) for key, item in value.items() if key not in {"error"})
     if isinstance(value, list):
         return any(_meaningful(item) for item in value)
     return True
