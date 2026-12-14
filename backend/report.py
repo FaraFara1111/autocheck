@@ -166,6 +166,23 @@ def _find_named_value(payload: Any, accepted: tuple[str, ...]) -> Any:
     return None
 
 
+def _clean_apipoint_data(value: Any, section_name: str) -> Any:
+    """Recursively remove provider transport metadata before exposing section data."""
+    if isinstance(value, dict):
+        cleaned: dict[str, Any] = {}
+        for key, item in value.items():
+            token = _key_token(key)
+            if token in _APIPOINT_META_KEYS:
+                # ApiPoint's utilization status (for example, "paid") is domain data.
+                if not (section_name == "utilization" and token == "status"):
+                    continue
+            cleaned[key] = _clean_apipoint_data(item, section_name)
+        return cleaned
+    if isinstance(value, list):
+        return [_clean_apipoint_data(item, section_name) for item in value]
+    return value
+
+
 def _section_data(section_name: str, raw: Any) -> dict[str, Any] | list[Any] | None:
     """Remove ApiPoint transport wrappers and keep user-facing section data."""
     if isinstance(raw, dict):
@@ -173,20 +190,22 @@ def _section_data(section_name: str, raw: Any) -> dict[str, Any] | list[Any] | N
         if section_name == "owners" and isinstance(result, dict):
             request_result = result.get("RequestResult")
             if isinstance(request_result, dict) and isinstance(request_result.get("periods"), list):
-                return {"periods": request_result["periods"]}
+                return {"periods": _clean_apipoint_data(request_result["periods"], section_name)}
         if result is not None and isinstance(result, (dict, list)):
-            return result
+            cleaned_result = _clean_apipoint_data(result, section_name)
+            return cleaned_result or None
         if section_name == "accidents" and isinstance(raw.get("dtpData"), dict):
-            return raw["dtpData"]
+            cleaned_dtp = _clean_apipoint_data(raw["dtpData"], section_name)
+            return cleaned_dtp or None
         if section_name == "owners" and isinstance(raw.get("RequestResult"), dict):
             periods = raw["RequestResult"].get("periods")
             if isinstance(periods, list):
-                return {"periods": periods}
-        metadata = {"start", "end", "requestTime", "requestDate", "vin", "frame", "error", "hostname", "registerToken"}
-        cleaned = {key: value for key, value in raw.items() if key not in metadata and value not in (None, "", [], {})}
+                return {"periods": _clean_apipoint_data(periods, section_name)}
+        cleaned = _clean_apipoint_data(raw, section_name)
         return cleaned or None
     if isinstance(raw, list):
-        return raw
+        cleaned_list = _clean_apipoint_data(raw, section_name)
+        return cleaned_list or None
     return {"value": raw} if raw not in (None, "") else None
 
 def _utilization_status(raw: Any) -> str | None:
