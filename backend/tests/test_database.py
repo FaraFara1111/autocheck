@@ -99,6 +99,72 @@ class DatabaseAdapterTests(unittest.TestCase):
                 }
             self.assertTrue({"accounts", "auth_sessions", "wallets", "telegram_report_jobs"}.issubset(tables))
 
+    def test_real_postgres_wallet_admin_and_telegram_workflows(self):
+        database_url = os.getenv("TEST_POSTGRES_URL")
+        if not database_url:
+            self.skipTest("TEST_POSTGRES_URL is not configured")
+
+        from backend.auth import register_account
+        from backend.admin import adjust_user_wallet, get_admin_overview
+        from backend.wallet import (
+            create_promo_code, redeem_promo_code, get_wallet_balance,
+            reserve_daily_short_check, release_daily_short_check,
+        )
+        from backend.wallet_charges import consume_check
+        from backend.telegram_bot import (
+            initialize_telegram_storage, _get_or_create_user,
+            _set_pending_action, _get_pending_action, _record_report_charge,
+        )
+
+        suffix = uuid.uuid4().hex
+        email = f"pg-workflow-{suffix}@example.test"
+        account_id = None
+        with patch.dict(os.environ, {"DATABASE_URL": database_url}):
+            account = register_account(email=email, password="correct-horse-battery")
+            account_id = account["account_id"]
+
+            adjusted = adjust_user_wallet(
+                email=email.upper(), bucket="paid_checks", delta=2,
+                reason="PostgreSQL integration test",
+            )
+            self.assertEqual(adjusted["balance"]["paid_checks"], 2)
+
+            code = f"PG{suffix[:20]}"
+            create_promo_code(code=code, gift_checks=1, label="integration")
+            redeemed = redeem_promo_code(account_id=account_id, code=code.lower())
+            self.assertEqual(redeemed["balance"]["gift_checks"], 1)
+
+            first_charge = consume_check(account_id=account_id, idempotency_key=f"job-{suffix}")
+            duplicate_charge = consume_check(account_id=account_id, idempotency_key=f"job-{suffix}")
+            self.assertFalse(first_charge["already_charged"])
+            self.assertTrue(duplicate_charge["already_charged"])
+            self.assertEqual(duplicate_charge["charged_from"], "gift")
+            self.assertEqual(get_wallet_balance(account_id=account_id)["paid_checks"], 2)
+
+            self.assertEqual(reserve_daily_short_check(account_id=account_id, daily_limit=3), 2)
+            self.assertEqual(reserve_daily_short_check(account_id=account_id, daily_limit=3), 1)
+            self.assertEqual(reserve_daily_short_check(account_id=account_id, daily_limit=3), 0)
+            with self.assertRaises(ValueError):
+                reserve_daily_short_check(account_id=account_id, daily_limit=3)
+            release_daily_short_check(account_id=account_id)
+
+            initialize_telegram_storage()
+            telegram_user_id = int(suffix[:12], 16)
+            self.assertEqual(
+                _get_or_create_user(telegram_user_id, telegram_user_id),
+                f"telegram:{telegram_user_id}",
+            )
+            _set_pending_action(telegram_user_id, "short")
+            self.assertEqual(_get_pending_action(telegram_user_id), "short")
+            self.assertTrue(_record_report_charge(
+                charge_id=f"charge-{suffix}", order_id=f"order-{suffix}",
+                account_id=account_id,
+            ))
+
+            overview = get_admin_overview()
+            self.assertGreaterEqual(overview["users_total"], 1)
+            self.assertGreaterEqual(overview["wallet_operations"], 2)
+
     def test_sqlite_remains_default_without_database_url(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "nested" / "test.sqlite3"
