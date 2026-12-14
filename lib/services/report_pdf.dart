@@ -155,6 +155,11 @@ class ReportPdfService {
       'Цвет кузова': vehicle['color']?.toString() ?? '',
       'Объём двигателя': vehicle['engine_volume']?.toString() ?? '',
       'Мощность двигателя': vehicle['engine_power']?.toString() ?? '',
+      'Номер двигателя': vehicle['engine_number']?.toString() ?? '',
+      'Тип двигателя': vehicle['engine_type']?.toString() ?? '',
+      'Привод': vehicle['gear_type']?.toString() ?? '',
+      'Коробка передач': vehicle['transmission']?.toString() ?? '',
+      'ПТС': vehicle['pts']?.toString() ?? '',
       'Тип ТС': vehicle['category']?.toString() ?? '',
       'Номер кузова': vehicle['body_number']?.toString() ?? '',
     };
