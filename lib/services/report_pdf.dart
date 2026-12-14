@@ -1,6 +1,7 @@
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
+import 'package:http/http.dart' as http;
 
 class ReportPdfService {
   static const Map<String, String> _sectionLabels = {
@@ -132,6 +133,22 @@ class ReportPdfService {
       }).where((line) => line.isNotEmpty).join('\n\n');
     }
     return value.toString();
+  }
+
+  static Future<void> shareProviderPdf(String url) async {
+    final uri = Uri.tryParse(url);
+    if (uri == null || uri.scheme != 'https' || uri.host != 'antiperekup-app.ru') {
+      throw const FormatException('Недопустимая ссылка на PDF отчёт');
+    }
+    final response = await http.get(uri).timeout(const Duration(seconds: 90));
+    if (response.statusCode != 200 ||
+        !(response.headers['content-type'] ?? '').toLowerCase().contains('application/pdf')) {
+      throw Exception('Не удалось скачать оригинальный PDF отчёт (\${response.statusCode})');
+    }
+    await Printing.sharePdf(
+      bytes: response.bodyBytes,
+      filename: 'AutoCheck_Antiperekup_report.pdf',
+    );
   }
 
   static Future<void> share({
