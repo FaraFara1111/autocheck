@@ -279,7 +279,11 @@ def integrations_status():
     return {"vehicle_data": get_provider_status()}
 
 @app.post("/check-car")
-def check_car(car: CarRequest, http_request: Request):
+def check_car(
+    car: CarRequest,
+    http_request: Request,
+    _account=Depends(current_account),
+):
     """Paid-by-provider preliminary check; no user wallet debit is made."""
     enforce_rate_limit(http_request, action="short_report", limit=10, window_seconds=300)
     try:
