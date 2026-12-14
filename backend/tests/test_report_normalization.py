@@ -18,6 +18,18 @@ class ApiPointReportNormalizationTests(unittest.TestCase):
             120000,
         )
 
+    def test_decodes_json_string_with_registration_periods(self):
+        report = normalize_apipoint_report({
+            "gibddhistory": {
+                "error": False,
+                "result": '{\"RequestResult\": {\"vehicle_brandmodel\": \"LADA 2110\", \"vehicle_releaseyear\": \"2005\", \"periods\": [{\"ownerType\": \"физическое лицо\", \"startDate\": \"01.01.2020\", \"endDate\": \"\"}]}}',
+            }
+        })
+        self.assertEqual(report["vehicle"]["make"], "LADA")
+        self.assertEqual(report["vehicle"]["model"], "2110")
+        self.assertEqual(report["vehicle"]["year"], "2005")
+        self.assertEqual(report["sections"]["owners"]["status"], "found")
+        self.assertEqual(report["sections"]["owners"]["data"][0]["ownerType"], "физическое лицо")
     def test_does_not_mark_unknown_sections_as_clean(self):
         report = normalize_apipoint_report({"opaque_provider_section": {"value": 1}})
         self.assertEqual(report["sections"]["accidents"]["status"], "not_connected")
