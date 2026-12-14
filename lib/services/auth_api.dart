@@ -187,7 +187,7 @@ class AuthApi {
           uri,
           headers: headers,
           body: jsonEncode(body ?? <String, dynamic>{}),
-        ).timeout(Duration(seconds: path == '/check-car/full' ? 360 : 20));
+        ).timeout(Duration(seconds: path == '/check-car/full' ? 660 : 20));
       }
 
       dynamic decoded;
@@ -210,7 +210,7 @@ class AuthApi {
       );
     } on TimeoutException {
       throw AuthException(path == '/check-car/full'
-          ? 'Поставщик не ответил за 6 минут'
+          ? 'Поставщик не ответил за 11 минут'
           : 'Сервер не ответил за 20 секунд');
     } on http.ClientException {
       throw AuthException(
