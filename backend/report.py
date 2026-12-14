@@ -159,7 +159,7 @@ def _section_data(section_name: str, raw: Any) -> dict[str, Any] | list[Any] | N
             periods = raw["RequestResult"].get("periods")
             if isinstance(periods, list):
                 return {"periods": periods}
-        metadata = {"start", "end", "requestTime", "requestDate", "vin", "frame", "error", "hostname", "registerToken", "status", "message"}
+        metadata = {"start", "end", "requestTime", "requestDate", "vin", "frame", "error", "hostname", "registerToken"}
         cleaned = {key: value for key, value in raw.items() if key not in metadata and value not in (None, "", [], {})}
         return cleaned or None
     if isinstance(raw, list):
@@ -237,7 +237,7 @@ def normalize_apipoint_report(
                 message="В ответе источника нет записей",
                 source="ApiPoint",
                 checked_at=datetime.now(timezone.utc),
-                data=raw if isinstance(raw, (dict, list)) else {"value": raw},
+                data=_section_data(section_name, raw),
             ).model_dump(mode="json")
 
     return {
