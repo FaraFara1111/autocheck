@@ -355,19 +355,21 @@ def _handle_successful_payment(message: dict[str, Any], telegram_user_id: int, c
             "SELECT * FROM telegram_payment_intents WHERE payload=?",
             (payload,),
         ).fetchone()
+    if not intent:
+        send_message(chat_id, "Платёж получен, но счёт не найден. Напишите в поддержку и укажите Telegram ID платежа из истории Stars.")
+        return
+    if intent["status"] == "paid" and intent["telegram_charge_id"] == charge_id:
+        return
     if (
-        not intent
-        or intent["status"] != "pending"
+        intent["status"] != "pending"
         or intent["telegram_user_id"] != str(telegram_user_id)
         or currency != "XTR"
         or amount != intent["amount_stars"]
         or not charge_id
     ):
-        send_message(chat_id, "Платёж получен, но заказ не удалось автоматически подтвердить. Напишите в поддержку и укажите Telegram ID платежа.")
+        send_message(chat_id, "Платёж получен, но заказ не удалось автоматически подтвердить. Напишите в поддержку и укажите Telegram ID платежа из истории Stars.")
         return
 
-    if intent["status"] == "paid" and intent["telegram_charge_id"] == charge_id:
-        return
     # The report is a direct paid order, not a wallet top-up. This avoids
     # exposing the newly paid check to a simultaneous purchase in the mobile app.
     initialize_telegram_storage()
