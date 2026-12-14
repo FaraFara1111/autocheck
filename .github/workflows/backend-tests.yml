@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - fix/apipoint-report-and-sqlite-cleanup
+      - feature/robokassa-report-payments
   pull_request:
     branches:
       - main
