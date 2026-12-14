@@ -38,6 +38,7 @@ class ApiPointReportNormalizationTests(unittest.TestCase):
             "leasing": {"error": False, "result": [{"OwnerType": "Юридическое лицо"}]},
             "customs": {"error": False, "result": [{"Country": "Республика Беларусь"}]},
             "utilization": {"error": False, "result": {"status": "paid"}},
+            "gai": {"error": False, "result": {"status": "ok"}},
             "servicemaintenance": {"error": False, "result": [{"Type": "ТО"}]},
         })
         self.assertEqual(report["sections"]["accidents"]["status"], "found")
@@ -45,6 +46,7 @@ class ApiPointReportNormalizationTests(unittest.TestCase):
         self.assertEqual(report["sections"]["leasing"]["status"], "found")
         self.assertEqual(report["sections"]["customs"]["status"], "found")
         self.assertEqual(report["sections"]["utilization"]["status"], "found")
+        self.assertEqual(report["sections"]["gibdd_status"]["status"], "found")
         self.assertEqual(report["sections"]["technical_inspections"]["status"], "found")
     def test_maps_documented_fullapi_aggregate_shape(self):
         report = normalize_apipoint_report({
