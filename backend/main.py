@@ -18,7 +18,7 @@ try:
     from .wallet_charges import consume_check
     from .vin_decoder import decode_vin_with_nhtsa
     from .auth import login_account, register_account, resolve_session, revoke_session
-    from .wallet import get_wallet_balance, get_wallet_ledger, redeem_promo_code
+    from .wallet import get_wallet_balance, get_wallet_ledger, redeem_promo_code, reserve_daily_short_check, release_daily_short_check
     from .admin import get_admin_overview, list_users, adjust_user_wallet, admin_create_promo
 except ImportError:
     # Also supports running Uvicorn from inside the backend folder.
@@ -28,7 +28,7 @@ except ImportError:
     from wallet_charges import consume_check
     from vin_decoder import decode_vin_with_nhtsa
     from auth import login_account, register_account, resolve_session, revoke_session
-    from wallet import get_wallet_balance, get_wallet_ledger, redeem_promo_code
+    from wallet import get_wallet_balance, get_wallet_ledger, redeem_promo_code, reserve_daily_short_check, release_daily_short_check
     from admin import get_admin_overview, list_users, adjust_user_wallet, admin_create_promo
 
 app = FastAPI(
@@ -282,20 +282,31 @@ def integrations_status():
 def check_car(
     car: CarRequest,
     http_request: Request,
-    _account=Depends(current_account),
+    account=Depends(current_account),
 ):
-    """Paid-by-provider preliminary check; no user wallet debit is made."""
+    """Free preliminary check with a persistent per-account daily quota."""
     enforce_rate_limit(http_request, action="short_report", limit=10, window_seconds=300)
+    try:
+        remaining = reserve_daily_short_check(
+            account_id=account["account_id"],
+            daily_limit=3,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=429, detail=str(error)) from error
+
     try:
         provider = get_provider()
         if provider is None or not hasattr(provider, "get_precheck"):
             raise ProviderNotConfigured("Источник предварительной проверки не настроен")
         precheck = provider.get_precheck(vin=car.vin, plate=car.plate)
     except ValueError as error:
+        release_daily_short_check(account_id=account["account_id"])
         raise HTTPException(status_code=400, detail=str(error)) from error
     except ProviderError as error:
+        release_daily_short_check(account_id=account["account_id"])
         raise HTTPException(status_code=502, detail=str(error)) from error
     except Exception as error:
+        release_daily_short_check(account_id=account["account_id"])
         raise HTTPException(
             status_code=502,
             detail="Не удалось получить краткий отчёт от поставщика данных",
@@ -310,13 +321,15 @@ def check_car(
     )
     return {
         "status": "short",
+        "price_rub": 0,
+        "free_checks_remaining_today": remaining,
         "vin": vin,
         "plate": precheck.get("plate") or car.plate,
         "provider": precheck.get("provider"),
         "provider_price_rub": precheck.get("price"),
         "precheck": precheck.get("data"),
         "report": build_empty_report(vehicle=vehicle, vin_decode=vin_result),
-        "message": "Предварительная проверка ApiPoint выполнена. Для полной истории закажите полный отчёт.",
+        "message": "Краткий отчёт бесплатный. Для полной истории закажите полный отчёт за 180 ₽.",
     }
 
 @app.post("/check-car/full")
