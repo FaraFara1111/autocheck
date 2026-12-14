@@ -188,22 +188,55 @@ def health():
 
 @app.get("/health/database")
 def database_health():
-    """Verify the configured database with real application schema and SQL access."""
+    """Verify the configured database and log actionable, secret-safe diagnostics."""
+    database_url_configured = bool(os.getenv("DATABASE_URL", "").strip())
+    backend = "postgresql" if database_url_configured else "sqlite"
+    stage = "auth_schema_initialization"
     try:
+        logging.info(
+            "database_health_started backend=%s database_url_configured=%s",
+            backend,
+            database_url_configured,
+        )
         initialize_auth_storage()
+        stage = "telegram_schema_initialization"
         initialize_telegram_storage()
+        stage = "connection_import"
         try:
             from .wallet import _connect
         except ImportError:
             from wallet import _connect
+        stage = "sql_connection"
         with _connect() as db:
             row = db.execute("SELECT 1 AS connection_ok").fetchone()
+        stage = "sql_result_validation"
         if not row or not row["connection_ok"]:
             raise RuntimeError("Database health query returned an unexpected result")
-        backend = "postgresql" if os.getenv("DATABASE_URL", "").strip() else "sqlite"
+        logging.info("database_health_succeeded backend=%s", backend)
         return {"status": "healthy", "database": backend, "query": "ok"}
     except Exception as error:
-        logging.exception("Database health check failed")
+        # Driver errors can include connection URLs; redact credentials before logging.
+        safe_error = str(error)
+        safe_error = re.sub(
+            r"""(?i)(postgres(?:ql)?://)[^\s'"]+""",
+            r"\1[REDACTED]",
+            safe_error,
+        )
+        safe_error = re.sub(
+            r"(?i)(password|passwd|pwd|user|username)=([^\s,;]+)",
+            r"\1=[REDACTED]",
+            safe_error,
+        )
+        logging.error(
+            "database_health_failed stage=%s backend=%s database_url_configured=%s "
+            "error_type=%s error=%s",
+            stage,
+            backend,
+            database_url_configured,
+            type(error).__name__,
+            safe_error[:500],
+            exc_info=True,
+        )
         raise HTTPException(status_code=503, detail="Database connection failed") from error
 
 
