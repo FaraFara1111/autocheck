@@ -232,3 +232,26 @@ class DatabaseHealthEndpointTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 503)
         self.assertEqual(response.json(), {"detail": "Database connection failed"})
+
+
+    def test_health_endpoint_logs_stage_and_redacts_database_credentials(self):
+        from fastapi.testclient import TestClient
+        from unittest.mock import patch
+        from backend import main as app_module
+
+        failure = RuntimeError(
+            "could not connect to postgresql://dbuser:topsecret@db.example/app "
+            "password=anothersecret"
+        )
+        with patch.dict(os.environ, {"DATABASE_URL": "postgresql://hidden"}):
+            with patch.object(app_module, "initialize_auth_storage", side_effect=failure):
+                with self.assertLogs(level="ERROR") as captured:
+                    response = TestClient(app_module.app).get("/health/database")
+
+        self.assertEqual(response.status_code, 503)
+        output = "\n".join(captured.output)
+        self.assertIn("stage=auth_schema_initialization", output)
+        self.assertIn("error_type=RuntimeError", output)
+        self.assertNotIn("topsecret", output)
+        self.assertNotIn("anothersecret", output)
+        self.assertNotIn("dbuser", output)
