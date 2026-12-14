@@ -111,5 +111,24 @@ class ApiPointReportNormalizationTests(unittest.TestCase):
 
 
 
+    def test_strips_nested_transport_metadata_and_rejects_metadata_only_result(self):
+        payload = {
+            "dtp": {
+                "error": False,
+                "result": {
+                    "Error": False,
+                    "Credate": "0001-01-01T00:00:00",
+                    "IsSrvAvail": False,
+                    "NeedUpdate": False,
+                },
+            }
+        }
+        report = normalize_apipoint_report(payload)
+        self.assertEqual(report["sections"]["accidents"]["status"], "not_found")
+        self.assertIsNone(report["sections"]["accidents"]["data"])
+        self.assertFalse(apipoint_report_has_data(payload))
+
+
+
 if __name__ == "__main__":
     unittest.main()
