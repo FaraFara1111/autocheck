@@ -135,31 +135,37 @@ class AntiperekupProvider(VehicleReportProvider):
             "Антиперекуп формирует отчёт дольше ожидаемого. Деньги за незавершённый PDF должны быть возвращены поставщиком."
         )
 
-    def _resolve_plate(self, plate: str) -> tuple[str | None, str | None]:
+    def _resolve_plate(self, plate: str) -> tuple[str | None, str | None, float]:
         created = self._create_request("vin_by_plate", plate=plate)
         completed = self._wait_for_result(created, report=False)
         result = completed.get("result")
         if not isinstance(result, dict) or result.get("found") is not True:
             raise ProviderError("Антиперекуп не смог определить VIN или номер кузова по госномеру")
+        lookup_price = completed.get("price", created.get("price", 0))
+        try:
+            lookup_price = float(lookup_price or 0)
+        except (TypeError, ValueError):
+            lookup_price = 0.0
         vin = result.get("vin")
         body_number = result.get("body_number") or result.get("chassis_number")
         if isinstance(vin, str) and VIN_PATTERN.fullmatch(vin.upper()):
-            return vin.upper(), None
+            return vin.upper(), None, lookup_price
         if isinstance(body_number, str) and body_number.strip():
-            return None, body_number.strip()
+            return None, body_number.strip(), lookup_price
         raise ProviderError("По госномеру не найден VIN или номер кузова")
 
     def get_report(self, *, vin: str | None = None, plate: str | None = None) -> dict[str, Any]:
         normalized_vin = (vin or "").strip().upper()
         normalized_plate = self._normalize_plate(plate)
         body_number: str | None = None
+        vin_lookup_price = 0.0
 
         if normalized_vin and not VIN_PATTERN.fullmatch(normalized_vin):
             raise ValueError("Некорректный VIN")
         if not normalized_vin:
             if not normalized_plate:
                 raise ValueError("Укажите VIN или российский госномер")
-            normalized_vin, body_number = self._resolve_plate(normalized_plate)
+            normalized_vin, body_number, vin_lookup_price = self._resolve_plate(normalized_plate)
 
         query: dict[str, str] = {"vin": normalized_vin} if normalized_vin else {"body_number": body_number or ""}
         created = self._create_request("report", **query)
@@ -188,7 +194,7 @@ class AntiperekupProvider(VehicleReportProvider):
             "provider": self.name,
             "vin": result.get("vin") or normalized_vin,
             "plate": normalized_plate or None,
-            "price": completed.get("price", created.get("price")),
+            "price": float(completed.get("price", created.get("price", 0)) or 0) + vin_lookup_price,
             "request_id": completed.get("id") or created.get("id"),
             "pdf_url": pdf_url,
             "pdf_url_expires_at": result.get("pdf_url_expires_at"),
