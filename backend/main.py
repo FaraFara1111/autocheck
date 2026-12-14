@@ -10,6 +10,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, field_validator, model_validator
+from starlette.concurrency import run_in_threadpool
 
 try:
     from .report import apipoint_report_has_data, build_empty_report, normalize_apipoint_report
@@ -448,7 +449,7 @@ async def telegram_webhook(request: Request):
     if not isinstance(update, dict):
         raise HTTPException(status_code=400, detail="Invalid Telegram update")
     try:
-        process_telegram_update(update)
+        await run_in_threadpool(process_telegram_update, update)
     except Exception as error:
         raise HTTPException(status_code=500, detail="Telegram update processing failed") from error
     return {"ok": True}
