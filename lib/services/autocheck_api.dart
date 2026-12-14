@@ -2,8 +2,11 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 class AutoCheckApi {
+  static const FlutterSecureStorage _storage = FlutterSecureStorage();
+  static const String _tokenKey = 'autocheck_access_token';
   // Android Emulator reaches the computer through 10.0.2.2.
   // For a physical phone, pass the computer's LAN address with
   // --dart-define=API_BASE_URL=http://192.168.x.x:8000
@@ -19,10 +22,15 @@ class AutoCheckApi {
     final uri = Uri.parse('$baseUrl/check-car');
 
     try {
+      final token = await _storage.read(key: _tokenKey);
+      final headers = <String, String>{
+        'Content-Type': 'application/json',
+        if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
+      };
       final response = await http
           .post(
             uri,
-            headers: const {'Content-Type': 'application/json'},
+            headers: headers,
             body: jsonEncode({
               'vin': vin,
               'plate': plate,
