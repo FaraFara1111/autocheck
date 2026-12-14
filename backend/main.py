@@ -364,6 +364,23 @@ def check_car_full(
             detail="Поставщик не вернул содержательные данные отчёта; проверка не списана",
         )
 
+    normalized_report = normalize_apipoint_report(
+        report_data,
+        vin=provider_result.get("vin") or car.vin,
+        plate=provider_result.get("plate") or car.plate,
+    )
+    recognized_sections = [
+        section
+        for section in normalized_report.get("sections", {}).values()
+        if isinstance(section, dict)
+        and section.get("status") in {"found", "not_found", "error"}
+    ]
+    if not recognized_sections:
+        raise HTTPException(
+            status_code=502,
+            detail="Не удалось разобрать данные полного отчёта поставщика; проверка не списана",
+        )
+
     try:
         charge = consume_check(
             account_id=account["account_id"],
@@ -372,11 +389,6 @@ def check_car_full(
     except ValueError as error:
         raise HTTPException(status_code=402, detail=str(error)) from error
 
-    normalized_report = normalize_apipoint_report(
-        report_data,
-        vin=provider_result.get("vin") or car.vin,
-        plate=provider_result.get("plate") or car.plate,
-    )
     return {
         "status": "full",
         "vin": provider_result.get("vin") or car.vin,
