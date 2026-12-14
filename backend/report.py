@@ -166,6 +166,23 @@ def _section_data(section_name: str, raw: Any) -> dict[str, Any] | list[Any] | N
         return raw
     return {"value": raw} if raw not in (None, "") else None
 
+def _section_has_records(section_name: str, raw: Any) -> bool:
+    """Interpret documented negative-result flags before rendering section status."""
+    flag_names = {
+        "accidents": ("hasDtp",),
+        "restrictions": ("hasRestrict",),
+        "pledge": ("zalog",),
+    }
+    for flag_name in flag_names.get(section_name, ()):
+        flag = _find_named_value(raw, (flag_name,))
+        if isinstance(flag, bool):
+            return flag
+    if section_name == "wanted":
+        count = _find_named_value(raw, ("count",))
+        if isinstance(count, (int, float)):
+            return count > 0
+    return _meaningful(_section_data(section_name, raw))
+
 def normalize_apipoint_report(
     payload: dict[str, Any],
     *,
@@ -223,7 +240,7 @@ def normalize_apipoint_report(
                 source="ApiPoint",
                 checked_at=datetime.now(timezone.utc),
             ).model_dump(mode="json")
-        elif _meaningful(raw):
+        elif _section_has_records(section_name, raw):
             sections[section_name] = ReportSection(
                 status="found",
                 message="Получены сведения из ApiPoint; проверьте детали",
