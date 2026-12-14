@@ -321,41 +321,23 @@ def _answer_pre_checkout(query: dict[str, Any]) -> None:
     })
 
 
-def _credit_paid_check(*, account_id: str, charge_id: str) -> bool:
-    """Credit one paid wallet check once per unique Telegram charge ID."""
-    initialize_wallet_storage()
-    now = _now()
+def _record_report_charge(*, charge_id: str, order_id: str, account_id: str) -> bool:
+    """Record a fulfilled Telegram Stars order once per Telegram charge ID."""
+    initialize_telegram_storage()
     with _connect() as db:
-        db.execute(
-            """CREATE TABLE IF NOT EXISTS telegram_wallet_credits (
-               telegram_charge_id TEXT PRIMARY KEY,
-               account_id TEXT NOT NULL,
-               created_at TEXT NOT NULL
-            )"""
-        )
         db.execute("BEGIN IMMEDIATE")
-        exists = db.execute(
-            "SELECT 1 FROM telegram_wallet_credits WHERE telegram_charge_id=?",
+        existing = db.execute(
+            "SELECT order_id FROM telegram_report_charges WHERE telegram_charge_id=?",
             (charge_id,),
         ).fetchone()
-        if exists:
+        if existing:
             db.commit()
-            return False
+            return existing["order_id"] == order_id
         db.execute(
-            """INSERT INTO wallets (account_id, paid_checks, gift_checks, updated_at)
-               VALUES (?, 1, 0, ?)
-               ON CONFLICT(account_id) DO UPDATE SET
-                 paid_checks=wallets.paid_checks+1, updated_at=excluded.updated_at""",
-            (account_id, now),
-        )
-        db.execute(
-            "INSERT INTO telegram_wallet_credits (telegram_charge_id, account_id, created_at) VALUES (?, ?, ?)",
-            (charge_id, account_id, now),
-        )
-        db.execute(
-            """INSERT INTO wallet_ledger (account_id, entry_type, amount, description, created_at)
-               VALUES (?, 'telegram_stars_payment', 1, 'Полный отчёт — оплата Telegram Stars', ?)""",
-            (account_id, now),
+            """INSERT INTO telegram_report_charges
+               (telegram_charge_id, order_id, account_id, created_at)
+               VALUES (?, ?, ?, ?)""",
+            (charge_id, order_id, account_id, _now()),
         )
         db.commit()
     return True
@@ -565,21 +547,24 @@ def process_next_report_job() -> bool:
             "caption": f"Полный отчёт AutoCheck готов. Заказ {job['order_id']}.",
         }, timeout=30)
         with _connect() as db:
-            db.execute("BEGIN IMMEDIATE")
-            db.execute(
-                """INSERT INTO telegram_report_charges
-                   (telegram_charge_id, order_id, account_id, created_at)
-                   SELECT telegram_charge_id, ?, ?, ?
-                   FROM telegram_payment_intents WHERE payload=?
-                   ON CONFLICT(telegram_charge_id) DO NOTHING""",
-                (job["order_id"], job["account_id"], _now(), job["payload"]),
-            )
+            intent = db.execute(
+                "SELECT telegram_charge_id FROM telegram_payment_intents WHERE payload=?",
+                (job["payload"],),
+            ).fetchone()
+        if not intent or not intent["telegram_charge_id"]:
+            raise RuntimeError("Telegram payment charge ID is missing")
+        if not _record_report_charge(
+            charge_id=intent["telegram_charge_id"],
+            order_id=job["order_id"],
+            account_id=job["account_id"],
+        ):
+            raise RuntimeError("Telegram charge ID was already used by another order")
+        with _connect() as db:
             db.execute(
                 """UPDATE telegram_report_jobs SET status='sent', provider_report_id=?, pdf_url=?, updated_at=?
                    WHERE order_id=?""",
                 (report.get("request_id"), pdf_url, _now(), job["order_id"]),
             )
-            db.commit()
     except Exception as error:
         try:
             _refund_paid_order(job)
