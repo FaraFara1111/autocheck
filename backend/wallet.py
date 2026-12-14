@@ -17,9 +17,24 @@ DEFAULT_DB_PATH = Path(__file__).resolve().parent / "autocheck.sqlite3"
 DB_PATH = Path(os.getenv("AUTOCHECK_DB_PATH", str(DEFAULT_DB_PATH)))
 
 
+class _ClosingConnection(sqlite3.Connection):
+    """SQLite connection that commits/rolls back and always closes on context exit."""
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        try:
+            return super().__exit__(exc_type, exc_value, traceback)
+        finally:
+            self.close()
+
+
 def _connect() -> sqlite3.Connection:
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    connection = sqlite3.connect(DB_PATH, timeout=15, isolation_level=None)
+    connection = sqlite3.connect(
+        DB_PATH,
+        timeout=15,
+        isolation_level=None,
+        factory=_ClosingConnection,
+    )
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA foreign_keys = ON")
     connection.execute("PRAGMA journal_mode = WAL")
