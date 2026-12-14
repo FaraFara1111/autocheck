@@ -85,6 +85,14 @@ def initialize_wallet_storage() -> None:
 
             CREATE INDEX IF NOT EXISTS idx_wallet_ledger_account
                 ON wallet_ledger(account_id, id DESC);
+
+            CREATE TABLE IF NOT EXISTS daily_short_checks (
+                account_id TEXT NOT NULL,
+                check_date TEXT NOT NULL,
+                checks INTEGER NOT NULL DEFAULT 0 CHECK (checks >= 0),
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (account_id, check_date)
+            );
             """
         )
 
@@ -276,3 +284,67 @@ def get_wallet_ledger(*, account_id: str, limit: int = 50) -> list[dict[str, Any
             (account_id, safe_limit),
         ).fetchall()
     return [dict(row) for row in rows]
+
+
+
+def reserve_daily_short_check(*, account_id: str, daily_limit: int = 3) -> int:
+    """Atomically reserve one free short check and return today's remaining quota."""
+    if not account_id or len(account_id) > 128:
+        raise ValueError("Некорректный идентификатор аккаунта")
+    if not isinstance(daily_limit, int) or daily_limit < 1:
+        raise ValueError("Некорректный дневной лимит")
+
+    # The product serves Russian users; use Moscow calendar days for a predictable reset.
+    from zoneinfo import ZoneInfo
+
+    now_dt = datetime.now(ZoneInfo("Europe/Moscow"))
+    check_date = now_dt.date().isoformat()
+    now = now_dt.isoformat()
+    initialize_wallet_storage()
+
+    with _connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute(
+            "SELECT checks FROM daily_short_checks WHERE account_id = ? AND check_date = ?",
+            (account_id, check_date),
+        ).fetchone()
+        used = int(row["checks"]) if row else 0
+        if used >= daily_limit:
+            db.rollback()
+            raise ValueError("Бесплатный лимит кратких отчётов на сегодня исчерпан. Попробуйте завтра.")
+        db.execute(
+            """
+            INSERT INTO daily_short_checks (account_id, check_date, checks, updated_at)
+            VALUES (?, ?, 1, ?)
+            ON CONFLICT(account_id, check_date) DO UPDATE SET
+                checks = daily_short_checks.checks + 1,
+                updated_at = excluded.updated_at
+            """,
+            (account_id, check_date, now),
+        )
+        db.commit()
+    return daily_limit - used - 1
+
+
+def release_daily_short_check(*, account_id: str) -> None:
+    """Return a reserved short check when the provider request fails."""
+    from zoneinfo import ZoneInfo
+
+    check_date = datetime.now(ZoneInfo("Europe/Moscow")).date().isoformat()
+    initialize_wallet_storage()
+    with _connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute(
+            """
+            UPDATE daily_short_checks
+            SET checks = CASE WHEN checks > 0 THEN checks - 1 ELSE 0 END,
+                updated_at = ?
+            WHERE account_id = ? AND check_date = ?
+            """,
+            (datetime.now(timezone.utc).isoformat(), account_id, check_date),
+        )
+        db.execute(
+            "DELETE FROM daily_short_checks WHERE account_id = ? AND check_date = ? AND checks = 0",
+            (account_id, check_date),
+        )
+        db.commit()
