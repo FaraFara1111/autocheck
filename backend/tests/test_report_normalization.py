@@ -1,9 +1,9 @@
 import unittest
 
 try:
-    from backend.report import normalize_apipoint_report
+    from backend.report import apipoint_report_has_data, normalize_apipoint_report
 except ImportError:
-    from report import normalize_apipoint_report
+    from report import apipoint_report_has_data, normalize_apipoint_report
 
 
 class ApiPointReportNormalizationTests(unittest.TestCase):
@@ -92,6 +92,23 @@ class ApiPointReportNormalizationTests(unittest.TestCase):
     def test_empty_recognized_section_is_not_found(self):
         report = normalize_apipoint_report({"probeg": {"error": False, "result": []}})
         self.assertEqual(report["sections"]["mileage"]["status"], "not_found")
+
+    def test_utilization_status_is_report_data_not_transport_metadata(self):
+        payload = {"utilization": {"error": False, "result": {"status": "paid"}}}
+        report = normalize_apipoint_report(payload)
+        self.assertEqual(report["sections"]["utilization"]["status"], "found")
+        self.assertTrue(apipoint_report_has_data(payload))
+
+    def test_empty_transport_metadata_is_not_report_data(self):
+        payload = {"dtp": {"error": False, "status": "ok", "message": "done"}}
+        self.assertFalse(apipoint_report_has_data(payload))
+
+    def test_confirmed_negative_flag_is_still_a_substantive_result(self):
+        payload = {"dtp": {"error": False, "dtpData": {"hasDtp": False, "accident": []}}}
+        report = normalize_apipoint_report(payload)
+        self.assertEqual(report["sections"]["accidents"]["status"], "not_found")
+        self.assertTrue(apipoint_report_has_data(payload))
+
 
 
 if __name__ == "__main__":
