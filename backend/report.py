@@ -45,6 +45,7 @@ def build_empty_report(
         "customs": pending_section(),
         "utilization": pending_section(),
         "fines": pending_section(),
+        "gibdd_status": pending_section(),
         "mileage": pending_section(),
         "technical_inspections": pending_section(),
         "insurance": pending_section(),
@@ -80,13 +81,14 @@ APIPOINT_SECTION_KEYS = {
     "pledge": ("pledge", "pledges", "zalog", "zalogvin", "fnp"),
     "leasing": ("leasing",),
     "mileage": ("mileage", "probeg", "probeg2"),
-    "technical_inspections": ("technical_inspections", "servicemaintenance", "eaistobyvinorgosnum", "inspection", "inspections"),
+    "technical_inspections": ("technical_inspections", "servicemaintenance", "eaisto", "eaistobyvinorgosnum", "inspection", "inspections"),
     "insurance": ("insurance", "osago"),
     "taxi": ("taxi", "taxiusage"),
     "ads": ("ads", "avito", "autoru", "saleads", "announcements"),
     "customs": ("customs",),
     "utilization": ("utilization",),
-    "fines": ("fines", "gai", "shtraf"),
+    "fines": ("fines", "shtraf"),
+    "gibdd_status": ("gai",),
 }
 
 
