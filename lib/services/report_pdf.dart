@@ -143,7 +143,7 @@ class ReportPdfService {
     final response = await http.get(uri).timeout(const Duration(seconds: 90));
     if (response.statusCode != 200 ||
         !(response.headers['content-type'] ?? '').toLowerCase().contains('application/pdf')) {
-      throw Exception('Не удалось скачать оригинальный PDF отчёт (\${response.statusCode})');
+      throw Exception('Не удалось скачать оригинальный PDF отчёт (${response.statusCode})');
     }
     await Printing.sharePdf(
       bytes: response.bodyBytes,
