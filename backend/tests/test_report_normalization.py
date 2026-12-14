@@ -68,6 +68,11 @@ class ApiPointReportNormalizationTests(unittest.TestCase):
         self.assertEqual(report["sections"]["owners"]["status"], "found")
         self.assertEqual(report["sections"]["accidents"]["status"], "found")
         self.assertEqual(report["sections"]["restrictions"]["status"], "found")
+        self.assertTrue(apipoint_report_has_data({
+            "fullapi": {"error": False, "result": {"vininfo": {
+                "dtp": {"hasDtp": True, "accident": [{"type": "Столкновение"}]}
+            }}}
+        }))
 
     def test_marks_negative_provider_flags_as_not_found(self):
         report = normalize_apipoint_report({
