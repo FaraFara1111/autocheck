@@ -168,6 +168,10 @@ def normalize_apipoint_report(
             "year": candidate.get("year") or candidate.get("vehicle_releaseyear"),
             "category": candidate.get("category") or candidate.get("vehicle_type_name"),
             "vin": candidate.get("vin") or candidate.get("vehicle_vin") or vin,
+            "color": candidate.get("color") or candidate.get("vehicle_bodycolor"),
+            "engine_volume": candidate.get("engine_volume") or candidate.get("vehicle_enclosedvolume"),
+            "engine_power": candidate.get("engine_power") or candidate.get("vehicle_enginepower"),
+            "body_number": candidate.get("body_number") or candidate.get("vehicle_body_number"),
         })
 
     sections: dict[str, Any] = {}
