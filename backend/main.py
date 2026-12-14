@@ -235,7 +235,7 @@ def database_health():
             database_url_configured,
             type(error).__name__,
             safe_error[:500],
-            exc_info=True,
+            stack_info=True,
         )
         raise HTTPException(status_code=503, detail="Database connection failed") from error
 
