@@ -55,6 +55,8 @@ class ApiPointReportNormalizationTests(unittest.TestCase):
                 "reghistory": {
                     "markaModel": "ФОРД ФОКУС", "marka": "FORD", "year": "2001",
                     "color": "КРАСНЫЙ", "engineVolume": "1498.0", "enginePower": "149.6",
+                    "engineNumber": "ENG123", "engineType": "GASOLINE",
+                    "gearType": "FORWARD", "transmission": "AUTOMATIC", "pts": "16ОР000000",
                     "ownerShipPeriod": [{"from": "31.12.1998", "to": "31.12.2000", "ownerType": "Физическое лицо"}],
                 },
                 "dtp": {"hasDtp": True, "accident": [{"type": "Столкновение"}]},
@@ -65,6 +67,11 @@ class ApiPointReportNormalizationTests(unittest.TestCase):
         self.assertEqual(report["vehicle"]["model"], "ФОКУС")
         self.assertEqual(report["vehicle"]["year"], "2001")
         self.assertEqual(report["vehicle"]["engine_volume"], "1498.0")
+        self.assertEqual(report["vehicle"]["engine_number"], "ENG123")
+        self.assertEqual(report["vehicle"]["engine_type"], "GASOLINE")
+        self.assertEqual(report["vehicle"]["gear_type"], "FORWARD")
+        self.assertEqual(report["vehicle"]["transmission"], "AUTOMATIC")
+        self.assertEqual(report["vehicle"]["pts"], "16ОР000000")
         self.assertEqual(report["sections"]["owners"]["status"], "found")
         self.assertEqual(report["sections"]["accidents"]["status"], "found")
         self.assertEqual(report["sections"]["restrictions"]["status"], "found")
