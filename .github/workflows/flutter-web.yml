@@ -7,6 +7,7 @@ on:
   push:
     branches:
       - fix/apipoint-report-and-sqlite-cleanup
+      - feature/telegram-bot
 
 jobs:
   flutter-web:
