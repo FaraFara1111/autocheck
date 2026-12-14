@@ -13,6 +13,11 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+try:
+    from .database import connect_database
+except ImportError:
+    from database import connect_database
+
 DEFAULT_DB_PATH = Path(__file__).resolve().parent / "autocheck.sqlite3"
 DB_PATH = Path(os.getenv("AUTOCHECK_DB_PATH", str(DEFAULT_DB_PATH)))
 
@@ -27,18 +32,9 @@ class _ClosingConnection(sqlite3.Connection):
             self.close()
 
 
-def _connect() -> sqlite3.Connection:
-    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    connection = sqlite3.connect(
-        DB_PATH,
-        timeout=15,
-        isolation_level=None,
-        factory=_ClosingConnection,
-    )
-    connection.row_factory = sqlite3.Row
-    connection.execute("PRAGMA foreign_keys = ON")
-    connection.execute("PRAGMA journal_mode = WAL")
-    return connection
+def _connect():
+    """Open the configured database (SQLite locally, PostgreSQL when DATABASE_URL is set)."""
+    return connect_database(DB_PATH)
 
 
 def initialize_wallet_storage() -> None:
