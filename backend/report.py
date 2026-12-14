@@ -143,6 +143,29 @@ def _find_named_value(payload: Any, accepted: tuple[str, ...]) -> Any:
     return None
 
 
+def _section_data(section_name: str, raw: Any) -> dict[str, Any] | list[Any] | None:
+    """Remove ApiPoint transport wrappers and keep user-facing section data."""
+    if isinstance(raw, dict):
+        result = raw.get("result")
+        if section_name == "owners" and isinstance(result, dict):
+            request_result = result.get("RequestResult")
+            if isinstance(request_result, dict) and isinstance(request_result.get("periods"), list):
+                return {"periods": request_result["periods"]}
+        if result is not None and isinstance(result, (dict, list)):
+            return result
+        if section_name == "accidents" and isinstance(raw.get("dtpData"), dict):
+            return raw["dtpData"]
+        if section_name == "owners" and isinstance(raw.get("RequestResult"), dict):
+            periods = raw["RequestResult"].get("periods")
+            if isinstance(periods, list):
+                return {"periods": periods}
+        metadata = {"start", "end", "requestTime", "requestDate", "vin", "frame", "error", "hostname", "registerToken", "status", "message"}
+        cleaned = {key: value for key, value in raw.items() if key not in metadata and value not in (None, "", [], {})}
+        return cleaned or None
+    if isinstance(raw, list):
+        return raw
+    return {"value": raw} if raw not in (None, "") else None
+
 def normalize_apipoint_report(
     payload: dict[str, Any],
     *,
@@ -206,7 +229,7 @@ def normalize_apipoint_report(
                 message="Получены сведения из ApiPoint; проверьте детали",
                 source="ApiPoint",
                 checked_at=datetime.now(timezone.utc),
-                data=raw if isinstance(raw, (dict, list)) else {"value": raw},
+                data=_section_data(section_name, raw),
             ).model_dump(mode="json")
         else:
             sections[section_name] = ReportSection(
