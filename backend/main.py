@@ -13,7 +13,7 @@ from pydantic import BaseModel, field_validator, model_validator
 
 try:
     from .report import apipoint_report_has_data, build_empty_report, normalize_apipoint_report
-    from .providers import get_provider, get_provider_status
+    from .providers import get_provider, get_full_report_provider, get_provider_status
     from .providers.base import ProviderError, ProviderNotConfigured
     from .wallet_charges import consume_check
     from .vin_decoder import decode_vin_with_nhtsa
@@ -23,7 +23,7 @@ try:
 except ImportError:
     # Also supports running Uvicorn from inside the backend folder.
     from report import apipoint_report_has_data, build_empty_report, normalize_apipoint_report
-    from providers import get_provider, get_provider_status
+    from providers import get_provider, get_full_report_provider, get_provider_status
     from providers.base import ProviderError, ProviderNotConfigured
     from wallet_charges import consume_check
     from vin_decoder import decode_vin_with_nhtsa
@@ -325,10 +325,8 @@ def check_car_full(
     http_request: Request,
     account=Depends(current_account),
 ):
+    """Return a full Antiperekup PDF report (or ApiPoint JSON if explicitly selected)."""
     enforce_rate_limit(http_request, action="full_report", limit=3, window_seconds=300)
-    """Paid full report: call the provider only for an account with a check,
-    and debit exactly one check only after a non-empty provider report arrives.
-    """
     balance = get_wallet_balance(account_id=account["account_id"])
     if balance["total_checks"] < 1:
         raise HTTPException(
@@ -337,9 +335,9 @@ def check_car_full(
         )
 
     try:
-        provider = get_provider()
+        provider = get_full_report_provider()
         if provider is None:
-            raise ProviderNotConfigured("Источник автомобильных данных не выбран")
+            raise ProviderNotConfigured("Источник полного отчёта не настроен")
         provider_result = provider.get_report(vin=car.vin, plate=car.plate)
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
@@ -351,29 +349,48 @@ def check_car_full(
             detail="Не удалось получить полный отчёт от поставщика данных",
         ) from error
 
-    report_data = provider_result.get("report") if isinstance(provider_result, dict) else None
-    if not apipoint_report_has_data(report_data):
-        raise HTTPException(
-            status_code=502,
-            detail="Поставщик не вернул содержательные данные отчёта; проверка не списана",
-        )
+    provider_pdf_url = None
+    provider_pdf_url_expires_at = None
+    if getattr(provider, "name", "") == "antiperekup":
+        provider_pdf_url = provider_result.get("pdf_url")
+        provider_pdf_url_expires_at = provider_result.get("pdf_url_expires_at")
+        vehicle = provider_result.get("vehicle")
+        if not isinstance(vehicle, dict) or not provider_pdf_url:
+            raise HTTPException(
+                status_code=502,
+                detail="Антиперекуп не вернул готовый PDF полного отчёта; проверка не списана",
+            )
+        normalized_report = {
+            "vehicle": vehicle,
+            "sections": {},
+            "generated_at": datetime.now().astimezone().isoformat(),
+            "provider_report_id": provider_result.get("request_id"),
+            "pdf_available_until": provider_result.get("pdf_available_until"),
+        }
+    else:
+        report_data = provider_result.get("report") if isinstance(provider_result, dict) else None
+        if not apipoint_report_has_data(report_data):
+            raise HTTPException(
+                status_code=502,
+                detail="Поставщик не вернул содержательные данные отчёта; проверка не списана",
+            )
 
-    normalized_report = normalize_apipoint_report(
-        report_data,
-        vin=provider_result.get("vin") or car.vin,
-        plate=provider_result.get("plate") or car.plate,
-    )
-    reportable_sections = [
-        section
-        for section in normalized_report.get("sections", {}).values()
-        if isinstance(section, dict)
-        and section.get("status") in {"found", "not_found"}
-    ]
-    if not reportable_sections:
-        raise HTTPException(
-            status_code=502,
-            detail="Не удалось подтвердить содержательные разделы отчёта; проверка не списана",
+        normalized_report = normalize_apipoint_report(
+            report_data,
+            vin=provider_result.get("vin") or car.vin,
+            plate=provider_result.get("plate") or car.plate,
         )
+        reportable_sections = [
+            section
+            for section in normalized_report.get("sections", {}).values()
+            if isinstance(section, dict)
+            and section.get("status") in {"found", "not_found"}
+        ]
+        if not reportable_sections:
+            raise HTTPException(
+                status_code=502,
+                detail="Не удалось подтвердить содержательные разделы отчёта; проверка не списана",
+            )
 
     try:
         charge = consume_check(
@@ -389,7 +406,13 @@ def check_car_full(
         "plate": provider_result.get("plate") or car.plate,
         "provider": provider_result.get("provider"),
         "provider_price_rub": provider_result.get("price"),
+        "provider_pdf_url": provider_pdf_url,
+        "provider_pdf_url_expires_at": provider_pdf_url_expires_at,
         "report": normalized_report,
         "wallet": charge["balance"],
-        "message": "Полный отчёт получен. Неопознанные поля сохранены в исходных данных поставщика.",
+        "message": (
+            "Полный PDF-отчёт Антиперекуп готов. Откройте оригинальный документ из карточки отчёта."
+            if provider_pdf_url
+            else "Полный отчёт получен и обработан."
+        ),
     }
