@@ -181,6 +181,10 @@ def _section_has_records(section_name: str, raw: Any) -> bool:
         count = _find_named_value(raw, ("count",))
         if isinstance(count, (int, float)):
             return count > 0
+    if section_name == "gibdd_status":
+        provider_status = _find_named_value(raw, ("status",))
+        if isinstance(provider_status, str) and provider_status.casefold() in {"ok", "success", "found"}:
+            return True
     return _meaningful(_section_data(section_name, raw))
 
 def normalize_apipoint_report(
