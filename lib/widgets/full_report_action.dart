@@ -62,6 +62,41 @@ class _FullReportActionState extends State<FullReportAction> {
     }
   }
 
+  String _fieldLabel(String key) {
+    const labels = {
+      'Date': 'Дата', 'DateString': 'Дата', 'date': 'Дата',
+      'Probeg': 'Пробег', 'mileage': 'Пробег',
+      'SourceName': 'Источник записи', 'Source': 'Источник',
+      'ownerType': 'Тип владельца', 'OwnerType': 'Тип владельца',
+      'startDate': 'Начало владения', 'endDate': 'Окончание владения',
+      'City': 'Город', 'Type': 'Тип записи', 'Description': 'Описание',
+      'Number': 'Номер записи', 'vin': 'VIN',
+      'vehicle_brandmodel': 'Марка и модель',
+      'vehicle_releaseyear': 'Год выпуска',
+      'vehicle_bodycolor': 'Цвет',
+      'vehicle_enginepower': 'Мощность двигателя',
+      'vehicle_enclosedvolume': 'Объём двигателя',
+    };
+    return labels[key] ?? key.replaceAll('_', ' ');
+  }
+
+  String _formatData(dynamic value) {
+    if (value == null) return '';
+    if (value is Map) {
+      final rows = <String>[];
+      for (final entry in value.entries) {
+        final key = entry.key.toString();
+        if (const {'requestTime', 'hostname', 'registerToken', 'start', 'end'}.contains(key)) continue;
+        final formatted = _formatData(entry.value);
+        if (formatted.isNotEmpty) rows.add('${_fieldLabel(key)}: $formatted');
+      }
+      return rows.join('\\n');
+    }
+    if (value is List) {
+      return value.asMap().entries.map((entry) => '${entry.key + 1}. ${_formatData(entry.value)}').join('\\n\\n');
+    }
+    return value.toString();
+  }
   Future<void> _showReport(Map<String, dynamic> result) async {
     final report = result['report'] is Map
         ? Map<String, dynamic>.from(result['report'] as Map)
@@ -137,7 +172,7 @@ class _FullReportActionState extends State<FullReportAction> {
                             Align(
                               alignment: Alignment.centerLeft,
                               child: SelectableText(
-                                data.toString(),
+                                _formatData(data),
                                 style: const TextStyle(fontSize: 12),
                               ),
                             ),
