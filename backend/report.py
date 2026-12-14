@@ -113,13 +113,36 @@ def _key_token(value: Any) -> str:
     return "".join(char for char in str(value).casefold() if char.isalnum())
 
 
+_APIPOINT_META_KEYS = {
+    "error", "status", "message", "task", "msg", "startrequest",
+    "completerequest", "requestparams", "issrvavail", "needupdate",
+    "creadate", "createdate", "previous", "previos",
+}
+_EMPTY_SENTINEL_VALUES = {
+    "0001-01-01",
+    "0001-01-01t00:00:00",
+    "0001-01-01t00:00:00z",
+}
+
+
 def _meaningful(value: Any) -> bool:
+    """Ignore provider envelopes and transport metadata when checking report data."""
     if value is None or value == "" or value == [] or value == {}:
         return False
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, (int, float)):
+        return value != 0
+    if isinstance(value, str):
+        return value.strip().casefold() not in _EMPTY_SENTINEL_VALUES
     if isinstance(value, dict):
         if value.get("error") is True:
             return False
-        return any(_meaningful(item) for key, item in value.items() if key not in {"error"})
+        return any(
+            _meaningful(item)
+            for key, item in value.items()
+            if _key_token(key) not in _APIPOINT_META_KEYS
+        )
     if isinstance(value, list):
         return any(_meaningful(item) for item in value)
     return True
@@ -166,8 +189,22 @@ def _section_data(section_name: str, raw: Any) -> dict[str, Any] | list[Any] | N
         return raw
     return {"value": raw} if raw not in (None, "") else None
 
+def _utilization_status(raw: Any) -> str | None:
+    """Return ApiPoint's utilization result status, which is domain data."""
+    if not isinstance(raw, dict):
+        return None
+    result = raw.get("result")
+    if not isinstance(result, dict):
+        return None
+    value = result.get("status")
+    return value.strip().casefold() if isinstance(value, str) and value.strip() else None
+
+
 def _section_has_records(section_name: str, raw: Any) -> bool:
-    """Interpret documented negative-result flags before rendering section status."""
+    """Interpret positive and negative provider results before rendering status."""
+    if isinstance(raw, dict) and raw.get("error") is True:
+        return False
+
     flag_names = {
         "accidents": ("hasDtp",),
         "restrictions": ("hasRestrict",),
@@ -177,15 +214,68 @@ def _section_has_records(section_name: str, raw: Any) -> bool:
         flag = _find_named_value(raw, (flag_name,))
         if isinstance(flag, bool):
             return flag
+
     if section_name == "wanted":
         count = _find_named_value(raw, ("count",))
         if isinstance(count, (int, float)):
             return count > 0
+
     if section_name == "gibdd_status":
         provider_status = _find_named_value(raw, ("status",))
         if isinstance(provider_status, str) and provider_status.casefold() in {"ok", "success", "found"}:
             return True
+
+    if section_name == "utilization":
+        status_value = _utilization_status(raw)
+        if status_value is not None:
+            return status_value not in {"error", "failed", "failure", "unknown", "not_found"}
+
     return _meaningful(_section_data(section_name, raw))
+
+
+def _section_has_report_data(section_name: str, raw: Any) -> bool:
+    """Whether a recognized section contains a real result, including confirmed negatives."""
+    if raw is None or (isinstance(raw, dict) and raw.get("error") is True):
+        return False
+
+    # A boolean negative is still a valid provider answer, not an empty response.
+    explicit_flags = {
+        "accidents": ("hasDtp",),
+        "restrictions": ("hasRestrict",),
+        "pledge": ("zalog",),
+    }
+    for flag_name in explicit_flags.get(section_name, ()):
+        if isinstance(_find_named_value(raw, (flag_name,)), bool):
+            return True
+
+    if section_name == "wanted":
+        count = _find_named_value(raw, ("count",))
+        if isinstance(count, (int, float)):
+            return True
+
+    if section_name == "gibdd_status":
+        status_value = _find_named_value(raw, ("status",))
+        if isinstance(status_value, str) and status_value.casefold() in {"ok", "success", "found"}:
+            return True
+
+    if section_name == "utilization":
+        status_value = _utilization_status(raw)
+        if status_value is not None and status_value not in {"error", "failed", "failure", "unknown", "not_found"}:
+            return True
+
+    return _meaningful(_section_data(section_name, raw))
+
+
+def apipoint_report_has_data(payload: Any) -> bool:
+    """Return True only when a recognized ApiPoint section has a substantive result."""
+    if not isinstance(payload, dict):
+        return False
+    payload = _decode_json_values(payload)
+    for section_name, aliases in APIPOINT_SECTION_KEYS.items():
+        raw = _find_named_value(payload, aliases)
+        if _section_has_report_data(section_name, raw):
+            return True
+    return False
 
 def normalize_apipoint_report(
     payload: dict[str, Any],
