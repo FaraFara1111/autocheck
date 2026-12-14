@@ -70,6 +70,21 @@ class ApiPointFullApiTests(unittest.TestCase):
         call.assert_called_once_with({"sources": "fullapi", "vin": "Y4K8844WXKB001247"})
         self.assertEqual(result["plate"], "А123АА777")
 
+    def test_normalizes_latin_keyboard_plate_to_cyrillic(self):
+        with patch.object(self.provider, "_call", return_value={
+            "status": 200,
+            "result": {"reportnewcheck": {"error": False, "result": {"vin": "Y4K8844WXKB001247"}}},
+        }) as call:
+            self.provider.get_precheck(plate="A123AA777")
+        call.assert_called_once_with({"sources": "reportnewcheck", "gosnumber": "А123АА777"})
+
+    def test_accepts_number2vin_success_without_explicit_error_flag(self):
+        with patch.object(self.provider, "_call", return_value={
+            "status": 200,
+            "result": {"number2vin": {"result": {"vin": "Y4K8844WXKB001247"}}},
+        }):
+            self.assertEqual(self.provider._resolve_vin("А123АА777"), "Y4K8844WXKB001247")
+
 
 if __name__ == "__main__":
     unittest.main()
