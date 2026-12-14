@@ -1,0 +1,25 @@
+name: Flutter web build
+
+on:
+  pull_request:
+    branches:
+      - fix/apipoint-report-and-sqlite-cleanup
+  push:
+    branches:
+      - fix/apipoint-report-and-sqlite-cleanup
+
+jobs:
+  flutter-web:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Install dependencies
+        run: flutter pub get
+      - name: Build web release
+        run: flutter build web --release
