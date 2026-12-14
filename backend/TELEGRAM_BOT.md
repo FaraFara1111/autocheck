@@ -35,3 +35,29 @@ The user-facing Stars price must be set only after calculating the current regio
 - Configure the webhook URL after the feature is reviewed and merged.
 - Keep bot secrets out of source control, logs, screenshots and chat messages.
 - Keep the current production deployment unchanged until explicit approval.
+
+
+## Current implementation
+
+The feature branch now contains:
+- Private-chat menu and commands for short check, full report, balance, report history and payment support.
+- Telegram-user-to-internal-account mapping stored in SQLite; the bot does not ask users to expose an email or password.
+- Per-user free short-check quota using the existing Moscow-day quota primitive.
+- Stars invoice creation gated by `TELEGRAM_FULL_REPORT_PRICE_STARS`; when the value is absent or invalid, invoices are disabled.
+- Webhook secret validation and update-ID deduplication.
+- Pre-checkout validation of the user, invoice payload, currency and amount.
+- Unique Telegram charge IDs and a durable SQLite order queue.
+- Separate worker entry point: `python -m backend.telegram_worker`.
+- PDF delivery through Telegram and a Stars refund attempt if report fulfillment fails.
+
+## Deployment sequence (not yet performed)
+
+1. Add `TELEGRAM_BOT_TOKEN` and a long random `TELEGRAM_WEBHOOK_SECRET` to the backend service environment.
+2. Deploy the API code only after review and explicit owner approval.
+3. Run `python -m backend.telegram_worker` as a second persistent process using the same persistent SQLite volume.
+4. Register the webhook at `https://YOUR_DOMAIN/telegram/webhook` with Telegram's `setWebhook` method and the `secret_token` parameter.
+5. Confirm webhook delivery and test a free short check.
+6. Before enabling invoices, calculate the Stars amount so proceeds cover the provider cost, refunds and desired margin. Set `TELEGRAM_FULL_REPORT_PRICE_STARS` only after that decision.
+7. Run a controlled Stars test purchase and verify the PDF delivery and refund path.
+
+The API and worker must share the same persistent SQLite database. Do not run the worker on an ephemeral filesystem or as multiple competing workers.
