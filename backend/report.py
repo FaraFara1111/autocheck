@@ -116,7 +116,7 @@ def _key_token(value: Any) -> str:
 _APIPOINT_META_KEYS = {
     "error", "status", "message", "task", "msg", "startrequest",
     "completerequest", "requestparams", "issrvavail", "needupdate",
-    "creadate", "createdate", "previous", "previos",
+    "credate", "creadate", "createdate", "previous", "previos",
 }
 _EMPTY_SENTINEL_VALUES = {
     "0001-01-01",
