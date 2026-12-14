@@ -7,6 +7,7 @@ on:
   push:
     branches:
       - fix/apipoint-report-and-sqlite-cleanup
+      - feature/telegram-bot
 
 jobs:
   flutter-web:
@@ -25,3 +26,6 @@ jobs:
         run: flutter build web --release
       - name: Build production Docker image
         run: docker build --tag autocheck-web-test .
+
+      - name: Build Telegram worker Docker image
+        run: docker build --file Dockerfile.telegram-worker --tag autocheck-telegram-worker-test .

@@ -661,13 +661,17 @@ def process_telegram_update(update: dict[str, Any]) -> bool:
         raise ValueError("Telegram update_id is required")
     initialize_telegram_storage()
     with _connect() as db:
-        try:
-            db.execute(
-                "INSERT INTO telegram_updates (update_id, processed_at) VALUES (?, ?)",
-                (update_id, _now()),
-            )
-        except Exception:
-            # A duplicate update has already been claimed or processed.
+        # Distinguish a genuine duplicate from a database outage. Swallowing all
+        # insert errors would make the webhook return HTTP 200 and permanently
+        # lose payment updates while PostgreSQL is unavailable.
+        claimed = db.execute(
+            """INSERT INTO telegram_updates (update_id, processed_at)
+               VALUES (?, ?)
+               ON CONFLICT(update_id) DO NOTHING
+               RETURNING update_id""",
+            (update_id, _now()),
+        ).fetchone()
+        if claimed is None:
             return False
     try:
         handle_update(update)

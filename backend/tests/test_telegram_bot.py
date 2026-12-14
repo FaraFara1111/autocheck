@@ -108,5 +108,12 @@ class TelegramBotStorageTests(unittest.TestCase):
             self.assertTrue(telegram_bot.process_telegram_update(update))
 
 
+    def test_database_failure_during_update_claim_is_not_treated_as_duplicate(self):
+        update = {"update_id": 779, "message": {}}
+        with patch.object(telegram_bot, "initialize_telegram_storage"):
+            with patch.object(telegram_bot, "_connect", side_effect=RuntimeError("database offline")):
+                with self.assertRaisesRegex(RuntimeError, "database offline"):
+                    telegram_bot.process_telegram_update(update)
+
 if __name__ == "__main__":
     unittest.main()
