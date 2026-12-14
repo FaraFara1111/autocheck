@@ -1,3 +1,4 @@
+import logging
 import os
 import re
 import time
@@ -18,10 +19,10 @@ try:
     from .providers.base import ProviderError, ProviderNotConfigured
     from .wallet_charges import consume_check
     from .vin_decoder import decode_vin_with_nhtsa
-    from .auth import login_account, register_account, resolve_session, revoke_session
+    from .auth import initialize_auth_storage, login_account, register_account, resolve_session, revoke_session
     from .wallet import get_wallet_balance, get_wallet_ledger, redeem_promo_code, reserve_daily_short_check, release_daily_short_check
     from .admin import get_admin_overview, list_users, adjust_user_wallet, admin_create_promo
-    from .telegram_bot import process_telegram_update, validate_webhook_secret
+    from .telegram_bot import initialize_telegram_storage, process_telegram_update, validate_webhook_secret
 except ImportError:
     # Also supports running Uvicorn from inside the backend folder.
     from report import apipoint_report_has_data, build_empty_report, normalize_apipoint_report
@@ -29,10 +30,10 @@ except ImportError:
     from providers.base import ProviderError, ProviderNotConfigured
     from wallet_charges import consume_check
     from vin_decoder import decode_vin_with_nhtsa
-    from auth import login_account, register_account, resolve_session, revoke_session
+    from auth import initialize_auth_storage, login_account, register_account, resolve_session, revoke_session
     from wallet import get_wallet_balance, get_wallet_ledger, redeem_promo_code, reserve_daily_short_check, release_daily_short_check
     from admin import get_admin_overview, list_users, adjust_user_wallet, admin_create_promo
-    from telegram_bot import process_telegram_update, validate_webhook_secret
+    from telegram_bot import initialize_telegram_storage, process_telegram_update, validate_webhook_secret
 
 app = FastAPI(
     title="AutoCheck API",
@@ -184,6 +185,26 @@ def home():
 @app.get("/health")
 def health():
     return {"status": "healthy"}
+
+@app.get("/health/database")
+def database_health():
+    """Verify the configured database with real application schema and SQL access."""
+    try:
+        initialize_auth_storage()
+        initialize_telegram_storage()
+        try:
+            from .wallet import _connect
+        except ImportError:
+            from wallet import _connect
+        with _connect() as db:
+            row = db.execute("SELECT 1 AS connection_ok").fetchone()
+        if not row or not row["connection_ok"]:
+            raise RuntimeError("Database health query returned an unexpected result")
+        backend = "postgresql" if os.getenv("DATABASE_URL", "").strip() else "sqlite"
+        return {"status": "healthy", "database": backend, "query": "ok"}
+    except Exception as error:
+        logging.exception("Database health check failed")
+        raise HTTPException(status_code=503, detail="Database connection failed") from error
 
 
 @app.post("/auth/register")
