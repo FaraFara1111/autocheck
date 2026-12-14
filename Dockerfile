@@ -1,5 +1,5 @@
 # Build the Flutter web client.
-FROM ghcr.io/cirruslabs/flutter:stable AS web-build
+FROM ghcr.io/cirruslabs/flutter:3.50.3 AS web-build
 WORKDIR /app
 COPY pubspec.yaml pubspec.lock ./
 RUN flutter pub get
