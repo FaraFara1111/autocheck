@@ -181,3 +181,54 @@ class DatabaseAdapterTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+class DatabaseHealthEndpointTests(unittest.TestCase):
+    def test_health_endpoint_executes_query_and_reports_postgresql(self):
+        from fastapi.testclient import TestClient
+        from unittest.mock import patch
+        from backend import main as app_module
+
+        class FakeDatabase:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc_value, traceback):
+                return False
+
+            def execute(self, statement):
+                self.statement = statement
+                return self
+
+            def fetchone(self):
+                return {"connection_ok": 1}
+
+        fake_db = FakeDatabase()
+        with patch.dict(os.environ, {"DATABASE_URL": "postgresql://example.invalid/test"}):
+            with patch.object(app_module, "initialize_auth_storage") as auth_init:
+                with patch.object(app_module, "initialize_telegram_storage") as telegram_init:
+                    with patch("backend.wallet._connect", return_value=fake_db):
+                        response = TestClient(app_module.app).get("/health/database")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {
+            "status": "healthy",
+            "database": "postgresql",
+            "query": "ok",
+        })
+        self.assertEqual(fake_db.statement, "SELECT 1 AS connection_ok")
+        auth_init.assert_called_once()
+        telegram_init.assert_called_once()
+
+    def test_health_endpoint_returns_503_when_database_fails(self):
+        from fastapi.testclient import TestClient
+        from unittest.mock import patch
+        from backend import main as app_module
+
+        with patch.dict(os.environ, {"DATABASE_URL": "postgresql://example.invalid/test"}):
+            with patch.object(app_module, "initialize_auth_storage", side_effect=RuntimeError("offline")):
+                response = TestClient(app_module.app).get("/health/database")
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json(), {"detail": "Database connection failed"})
