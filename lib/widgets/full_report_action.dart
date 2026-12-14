@@ -172,12 +172,11 @@ class _FullReportActionState extends State<FullReportAction> {
                   style: TextStyle(color: Colors.white70, fontSize: 12),
                 ),
                 const SizedBox(height: 12),
-                if (result['provider_pdf_url'] is String)
+                if (result['provider_pdf_url'] is String) ...[
                   const Text(
                     'Полный оригинальный отчёт сформирован Антиперекупом. В нём доступны подробные сведения, включая ДТП, залоги и пробег. Ниже можно открыть и сохранить исходный PDF.',
                     style: TextStyle(color: Colors.white70, fontSize: 12),
-                  )
-                if (result['provider_pdf_url'] is String) ...[
+                  ),
                   const SizedBox(height: 10),
                   ElevatedButton.icon(
                     onPressed: () async {
