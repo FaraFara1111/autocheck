@@ -6,10 +6,12 @@ on:
       - main
       - fix/apipoint-report-and-sqlite-cleanup
       - feature/robokassa-report-payments
+      - feature/telegram-bot
   pull_request:
     branches:
       - main
       - fix/apipoint-report-and-sqlite-cleanup
+      - feature/robokassa-report-payments
 
 jobs:
   backend-tests:

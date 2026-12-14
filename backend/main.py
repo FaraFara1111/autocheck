@@ -10,6 +10,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, field_validator, model_validator
+from starlette.concurrency import run_in_threadpool
 
 try:
     from .report import apipoint_report_has_data, build_empty_report, normalize_apipoint_report
@@ -20,6 +21,7 @@ try:
     from .auth import login_account, register_account, resolve_session, revoke_session
     from .wallet import get_wallet_balance, get_wallet_ledger, redeem_promo_code, reserve_daily_short_check, release_daily_short_check
     from .admin import get_admin_overview, list_users, adjust_user_wallet, admin_create_promo
+    from .telegram_bot import process_telegram_update, validate_webhook_secret
 except ImportError:
     # Also supports running Uvicorn from inside the backend folder.
     from report import apipoint_report_has_data, build_empty_report, normalize_apipoint_report
@@ -30,6 +32,7 @@ except ImportError:
     from auth import login_account, register_account, resolve_session, revoke_session
     from wallet import get_wallet_balance, get_wallet_ledger, redeem_promo_code, reserve_daily_short_check, release_daily_short_check
     from admin import get_admin_overview, list_users, adjust_user_wallet, admin_create_promo
+    from telegram_bot import process_telegram_update, validate_webhook_secret
 
 app = FastAPI(
     title="AutoCheck API",
@@ -429,3 +432,24 @@ def check_car_full(
             else "Полный отчёт получен и обработан."
         ),
     }
+
+
+
+@app.post("/telegram/webhook")
+async def telegram_webhook(request: Request):
+    """Receive Telegram updates; Telegram retries non-2xx responses."""
+    if not validate_webhook_secret(
+        request.headers.get("X-Telegram-Bot-Api-Secret-Token")
+    ):
+        raise HTTPException(status_code=403, detail="Invalid Telegram webhook secret")
+    try:
+        update = await request.json()
+    except Exception as error:
+        raise HTTPException(status_code=400, detail="Invalid JSON update") from error
+    if not isinstance(update, dict):
+        raise HTTPException(status_code=400, detail="Invalid Telegram update")
+    try:
+        await run_in_threadpool(process_telegram_update, update)
+    except Exception as error:
+        raise HTTPException(status_code=500, detail="Telegram update processing failed") from error
+    return {"ok": True}
