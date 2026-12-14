@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../services/auth_api.dart';
+import '../services/report_pdf.dart';
 
 class FullReportAction extends StatefulWidget {
   final String vin;
@@ -218,6 +219,25 @@ class _FullReportActionState extends State<FullReportAction> {
           ),
         ),
         actions: [
+          TextButton.icon(
+            onPressed: () async {
+              try {
+                await ReportPdfService.share(
+                  plate: widget.plate,
+                  vin: widget.vin,
+                  result: result,
+                );
+              } catch (error) {
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text('Не удалось сформировать PDF: $error')),
+                  );
+                }
+              }
+            },
+            icon: const Icon(Icons.picture_as_pdf_outlined),
+            label: const Text('Сохранить PDF'),
+          ),
           TextButton(
             onPressed: () => Navigator.pop(dialogContext),
             child: const Text('Закрыть'),
