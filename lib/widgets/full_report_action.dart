@@ -79,7 +79,7 @@ class _FullReportActionState extends State<FullReportAction> {
       'Number': 'Номер записи', 'vin': 'VIN', 'frame': 'Номер кузова',
       'hasDtp': 'Есть сведения о ДТП', 'accident': 'Происшествия',
       'hasRestrict': 'Есть ограничения', 'records': 'Записи',
-      'zalog': 'Есть залог', 'OwnerType': 'Тип владельца',
+      'zalog': 'Есть залог',
       'Country': 'Страна ввоза', 'CountryShort': 'Код страны',
       'ReleaseDate': 'Дата выпуска', 'MarkaModel': 'Марка и модель',
       'BodyNumber': 'Номер кузова',
