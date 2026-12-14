@@ -10,7 +10,7 @@ When the hosting platform uses the `backend` folder as its root directory:
 - Branch: `fix/apipoint-report-and-sqlite-cleanup`
 - Root directory: `backend`
 - Install/build command: `pip install -r requirements.txt`
-- Start command: `uvicorn main:app --host 0.0.0.0 --port 8000`
+- Start command: `uvicorn main:app --host 0.0.0.0 --port ${PORT:-8000}`
 - Port: use the platform's assigned `PORT` if it provides one.
 
 If the platform builds from the repository root instead, use the root `Procfile` command:
