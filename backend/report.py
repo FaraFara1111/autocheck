@@ -221,6 +221,8 @@ def _utilization_status(raw: Any) -> str | None:
 
 def _section_has_records(section_name: str, raw: Any) -> bool:
     """Interpret positive and negative provider results before rendering status."""
+    if isinstance(raw, bool) and section_name in {"accidents", "restrictions", "pledge"}:
+        return raw
     if isinstance(raw, dict) and raw.get("error") is True:
         return False
 
@@ -256,6 +258,8 @@ def _section_has_report_data(section_name: str, raw: Any) -> bool:
     """Whether a recognized section contains a real result, including confirmed negatives."""
     if raw is None or (isinstance(raw, dict) and raw.get("error") is True):
         return False
+    if isinstance(raw, bool) and section_name in {"accidents", "restrictions", "pledge"}:
+        return True
 
     # A boolean negative is still a valid provider answer, not an empty response.
     explicit_flags = {
