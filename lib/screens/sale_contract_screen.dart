@@ -96,8 +96,6 @@ class _SaleContractScreenState extends State<SaleContractScreen> {
     final category = _vehicleValue('category');
     final vehicleName = [make, model].where((v) => v.isNotEmpty).join(' ');
     final carName = vehicleName.isEmpty ? '____________________________' : vehicleName;
-    final date = DateTime.now();
-    final dateText = '${date.day.toString().padLeft(2, '0')}.${date.month.toString().padLeft(2, '0')}.${date.year}';
 
     pw.Widget line(String label, {String value = '', double height = 22}) {
       return pw.Padding(
