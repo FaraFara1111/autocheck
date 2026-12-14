@@ -90,10 +90,10 @@ class _FullReportActionState extends State<FullReportAction> {
         final formatted = _formatData(entry.value);
         if (formatted.isNotEmpty) rows.add('${_fieldLabel(key)}: $formatted');
       }
-      return rows.join('\\n');
+      return rows.join('\n');
     }
     if (value is List) {
-      return value.asMap().entries.map((entry) => '${entry.key + 1}. ${_formatData(entry.value)}').join('\\n\\n');
+      return value.asMap().entries.map((entry) => '${entry.key + 1}. ${_formatData(entry.value)}').join('\n\n');
     }
     return value.toString();
   }
