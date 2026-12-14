@@ -126,7 +126,7 @@ class ApiPointProvider(VehicleReportProvider):
     def get_report(self, *, vin: str | None = None, plate: str | None = None) -> dict[str, Any]:
         """Fetch ApiPoint's documented fullapi aggregate JSON report (25 RUB)."""
         normalized_vin = (vin or "").strip().upper()
-        normalized_plate = (plate or "").replace(" ", "").replace("-", "").upper()
+        normalized_plate = self._normalize_plate(plate)
         if normalized_vin and not VIN_PATTERN.fullmatch(normalized_vin):
             raise ValueError("Некорректный VIN")
         if not normalized_vin and not PLATE_PATTERN.fullmatch(normalized_plate):
