@@ -25,6 +25,11 @@ class _FullReportActionState extends State<FullReportAction> {
       'accidents': 'ДТП',
       'restrictions': 'Ограничения и розыск',
       'pledge': 'Залоги',
+      'leasing': 'Лизинг',
+      'wanted': 'Розыск',
+      'customs': 'Таможенное оформление',
+      'utilization': 'Утилизационный сбор',
+      'fines': 'Штрафы',
       'mileage': 'История пробега',
       'technical_inspections': 'Техосмотры',
       'insurance': 'Страхование',
@@ -86,7 +91,7 @@ class _FullReportActionState extends State<FullReportAction> {
       final rows = <String>[];
       for (final entry in value.entries) {
         final key = entry.key.toString();
-        if (const {'requestTime', 'hostname', 'registerToken', 'start', 'end'}.contains(key)) continue;
+        if (const {'requestTime', 'requestDate', 'hostname', 'registerToken', 'start', 'end', 'Task', 'StartRequest', 'CompleteRequest', 'RequestParams'}.contains(key)) continue;
         final formatted = _formatData(entry.value);
         if (formatted.isNotEmpty) rows.add('${_fieldLabel(key)}: $formatted');
       }
