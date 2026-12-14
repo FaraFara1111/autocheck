@@ -134,6 +134,13 @@ class ApiPointReportNormalizationTests(unittest.TestCase):
         self.assertFalse(apipoint_report_has_data(payload))
 
 
+    def test_direct_boolean_pledge_flag_is_reported_correctly(self):
+        positive = normalize_apipoint_report({"zalog": True})
+        negative = normalize_apipoint_report({"zalog": False})
+        self.assertEqual(positive["sections"]["pledge"]["status"], "found")
+        self.assertEqual(negative["sections"]["pledge"]["status"], "not_found")
+        self.assertTrue(apipoint_report_has_data({"zalog": False}))
+
 
 if __name__ == "__main__":
     unittest.main()
