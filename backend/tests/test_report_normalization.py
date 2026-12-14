@@ -80,6 +80,7 @@ class ApiPointReportNormalizationTests(unittest.TestCase):
         self.assertEqual(report["sections"]["restrictions"]["status"], "not_found")
         self.assertEqual(report["sections"]["pledge"]["status"], "not_found")
         self.assertEqual(report["sections"]["wanted"]["status"], "not_found")
+
     def test_does_not_mark_unknown_sections_as_clean(self):
         report = normalize_apipoint_report({"opaque_provider_section": {"value": 1}})
         self.assertEqual(report["sections"]["accidents"]["status"], "not_connected")
