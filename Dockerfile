@@ -1,6 +1,11 @@
-# Build the Flutter web client.
-FROM ghcr.io/cirruslabs/flutter:3.50.3 AS web-build
+# Build the Flutter web client using the official Flutter SDK source.
+# Cirrus Labs stopped publishing new Flutter images in 2026, so use a known
+# existing base image and pin the SDK itself to the version used by CI.
+FROM ghcr.io/cirruslabs/flutter:3.44.0 AS web-build
 WORKDIR /app
+RUN git clone --depth 1 --branch 3.50.3 https://github.com/flutter/flutter.git /opt/flutter
+ENV PATH="/opt/flutter/bin:${PATH}"
+RUN flutter --version
 COPY pubspec.yaml pubspec.lock ./
 RUN flutter pub get
 COPY . .
