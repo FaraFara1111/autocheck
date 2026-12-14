@@ -30,6 +30,7 @@ class _FullReportActionState extends State<FullReportAction> {
       'customs': 'Таможенное оформление',
       'utilization': 'Утилизационный сбор',
       'fines': 'Штрафы',
+      'gibdd_status': 'Проверка ГИБДД',
       'mileage': 'История пробега',
       'technical_inspections': 'Техосмотры',
       'insurance': 'Страхование',
