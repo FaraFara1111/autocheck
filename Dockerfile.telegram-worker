@@ -1,0 +1,10 @@
+# Dedicated Dada Cloud application for the durable Telegram report worker.
+# Build with repository root as context and this file as the Dockerfile.
+FROM python:3.12-slim AS runtime
+WORKDIR /app
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+COPY requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt
+COPY backend ./backend
+CMD ["python", "-m", "backend.telegram_worker"]
