@@ -386,7 +386,7 @@ def reserve_provider_spend(
         db.execute("BEGIN IMMEDIATE")
         previous = db.execute(
             """
-            SELECT request_hash, response_json FROM provider_spend_reservations
+            SELECT request_hash, response_json, lease_expires_at FROM provider_spend_reservations
             WHERE request_id = ?
             """,
             (request_id,),
@@ -397,6 +397,13 @@ def reserve_provider_spend(
                 raise ProviderRequestConflict
             if previous["response_json"]:
                 return {"status": "completed", "response": _decode_json(previous["response_json"])}
+            lease = previous["lease_expires_at"]
+            try:
+                lease_expiry = datetime.fromisoformat(lease) if lease else None
+            except ValueError:
+                lease_expiry = None
+            if lease_expiry is None or lease_expiry <= current:
+                raise ProviderRequestUncertain
             raise ProviderRequestInProgress
         daily = db.execute(
             """
