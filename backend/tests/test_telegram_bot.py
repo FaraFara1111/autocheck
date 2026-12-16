@@ -165,6 +165,37 @@ class TelegramAccountTests(unittest.TestCase):
         api_call.assert_not_called()
         self.assertEqual(get_telegram_update_response(update_id=7003), {"ignored": True})
 
+    def test_duplicate_full_update_recovers_already_charged_report(self):
+        account = get_or_create_telegram_account(telegram_user_id=559)
+        wallet.initialize_wallet_storage()
+        with wallet._connect() as db:
+            db.execute(
+                "INSERT INTO wallets (account_id, paid_checks, gift_checks, updated_at) VALUES (?, 1, 0, 'now')",
+                (account["account_id"],),
+            )
+        report = {"status": "full", "vin": "1HGCM82633A004352", "report": {"sections": [{"history": "complete"}]}}
+        consume_check(
+            account_id=account["account_id"],
+            idempotency_key="telegram:559:7006",
+            report_payload=report,
+        )
+        update = {
+            "update_id": 7006,
+            "message": {
+                "chat": {"id": 559, "type": "private"},
+                "from": {"id": 559},
+                "text": "/full 1HGCM82633A004352",
+            },
+        }
+        claim_telegram_update(update_id=7006)
+        with patch("backend.main.check_car_full", return_value={**report, "wallet": {"total_checks": 0}}) as check_full:
+            with patch("backend.telegram_bot._api_call") as api_call:
+                process_update(update)
+        check_full.assert_called_once()
+        api_call.assert_called()
+        saved = get_telegram_update_response(update_id=7006)
+        self.assertIn("complete", saved["response_text"])
+
     def test_short_report_delivery_failure_replays_original_report(self):
         update = {
             "update_id": 7004,
