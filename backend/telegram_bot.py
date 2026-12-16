@@ -82,7 +82,7 @@ def _api_call(method: str, payload: dict[str, Any]) -> dict[str, Any]:
         raise RuntimeError(f"Telegram API request failed: {type(error).__name__}") from error
     if not isinstance(result, dict) or not result.get("ok"):
         parameters = result.get("parameters", {}) if isinstance(result, dict) else {}
-        if result.get("error_code") == 429:
+        if isinstance(result, dict) and result.get("error_code") == 429:
             raise TelegramRetryAfter(int(parameters.get("retry_after", 1)))
         raise RuntimeError("Telegram API rejected the request")
     return result
@@ -110,7 +110,7 @@ def send_message(chat_id: int, text: str) -> None:
                 attempts += 1
                 if attempts >= 5:
                     raise
-                time.sleep(min(error.retry_after, 60))
+                time.sleep(error.retry_after)
         if update_id is not None:
             save_telegram_delivery_progress(update_id=update_id, delivered_chunks=index + 1)
         if index + 1 < len(chunks):
