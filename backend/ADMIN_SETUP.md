@@ -2,15 +2,22 @@
 
 ## Server configuration
 
-Set the environment variable on the backend host (not in the Git repository):
+Configure the trusted owner's account ID on the backend host (not in the Git
+repository):
 
 ```text
-AUTOCHECK_ADMIN_EMAIL=the-owner-email@example.com
+AUTOCHECK_ADMIN_ACCOUNT_ID=<trusted-account-id>
 ```
 
-Use the exact email of the already registered owner account, in lowercase, then restart/redeploy the backend. The API compares this value with the email attached to the authenticated server session. Do not accept an admin flag or role from the mobile app.
+Provision the owner account through a trusted process and set this value to its
+server-issued `account_id`, then restart/redeploy the backend. The account ID
+can be read from the registration response or the authenticated `/auth/me`
+response. Do not select the account by email: public registration does not
+verify email ownership. Never accept an admin flag, account ID, or role from
+the mobile app or a public registration request.
 
-If the variable is missing, every account remains a regular user and all /admin routes return HTTP 403.
+If the variable is missing or does not match an account, every account remains
+a regular user and all `/admin` routes return HTTP 403.
 
 ## Admin API
 
