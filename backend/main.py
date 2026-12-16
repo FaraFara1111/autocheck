@@ -600,6 +600,7 @@ def check_car_full(
     car: CarRequest,
     http_request: Request,
     account=Depends(current_account),
+    idempotency_key: str | None = None,
 ):
     enforce_rate_limit(http_request, action="full_report", limit=3, window_seconds=300)
     """Paid full report: call the provider only for an account with a check,
@@ -647,7 +648,7 @@ def check_car_full(
     try:
         charge = consume_check(
             account_id=account["account_id"],
-            idempotency_key=str(uuid.uuid4()),
+            idempotency_key=(idempotency_key or str(uuid.uuid4())),
         )
     except ValueError as error:
         raise HTTPException(status_code=402, detail=str(error)) from error
