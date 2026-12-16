@@ -283,6 +283,7 @@ def ensure_provider_budget_available(
     now: datetime | None = None,
 ) -> None:
     """Reject exhausted budgets with a read-only check before rate-limit writes."""
+    _reconcile_sidecar_results()
     if min(amount_minor, daily_cap_minor, total_cap_minor) <= 0:
         raise ValueError("Provider spend settings must be positive")
     current = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
@@ -315,6 +316,7 @@ def reserve_provider_spend(
     now: datetime | None = None,
 ) -> dict[str, object]:
     """Atomically reserve budget; reservations count as spend until safely settled."""
+    _reconcile_sidecar_results()
     if min(amount_minor, daily_cap_minor, total_cap_minor) <= 0:
         raise ValueError("Provider spend settings must be positive")
     current = now or datetime.now(timezone.utc)
@@ -459,6 +461,7 @@ def settle_provider_spend(
             request_id=request_id,
             request_hash=request_hash,
             response=response,
+            actual_amount_minor=actual_amount_minor,
         )
         return {"status": "completed", "response": response, "budget_settled": False}
     return result
@@ -542,6 +545,7 @@ def _save_sidecar_result(
     request_id: str,
     request_hash: str,
     response: dict,
+    actual_amount_minor: int | None,
 ) -> None:
     try:
         with _opened_control_connection(_sidecar_path()) as db:
@@ -551,7 +555,8 @@ def _save_sidecar_result(
                     request_id TEXT PRIMARY KEY,
                     request_hash TEXT NOT NULL,
                     response_json TEXT NOT NULL,
-                    created_at TEXT NOT NULL
+                    created_at TEXT NOT NULL,
+                    actual_amount_minor INTEGER
                 )
                 """
             )
@@ -562,19 +567,26 @@ def _save_sidecar_result(
                 db.execute(
                     "ALTER TABLE provider_results ADD COLUMN request_hash TEXT NOT NULL DEFAULT ''"
                 )
+            if "actual_amount_minor" not in columns:
+                db.execute(
+                    "ALTER TABLE provider_results ADD COLUMN actual_amount_minor INTEGER"
+                )
             db.execute(
                 """
-                INSERT INTO provider_results (request_id, request_hash, response_json, created_at)
-                VALUES (?, ?, ?, ?)
+                INSERT INTO provider_results
+                    (request_id, request_hash, response_json, created_at, actual_amount_minor)
+                VALUES (?, ?, ?, ?, ?)
                 ON CONFLICT(request_id) DO UPDATE SET
                     request_hash = excluded.request_hash,
-                    response_json = excluded.response_json
+                    response_json = excluded.response_json,
+                    actual_amount_minor = excluded.actual_amount_minor
                 """,
                 (
                     request_id,
                     request_hash,
                     _encode_json(response),
                     datetime.now(timezone.utc).isoformat(),
+                    actual_amount_minor,
                 ),
             )
     except (sqlite3.Error, OSError) as error:
@@ -583,7 +595,70 @@ def _save_sidecar_result(
         ) from error
 
 
+def _reconcile_sidecar_results() -> None:
+    """Transfer fallback receipts and their actual provider cost into the primary ledger."""
+    sidecar_path = _sidecar_path()
+    if not os.path.exists(sidecar_path):
+        return
+    try:
+        with _opened_control_connection(sidecar_path) as sidecar:
+            sidecar.execute("BEGIN IMMEDIATE")
+            try:
+                columns = {
+                    row["name"] for row in sidecar.execute("PRAGMA table_info(provider_results)")
+                }
+                if "actual_amount_minor" not in columns:
+                    sidecar.rollback()
+                    return
+                receipts = sidecar.execute(
+                    "SELECT request_id, request_hash, response_json, actual_amount_minor FROM provider_results"
+                ).fetchall()
+                if not receipts:
+                    sidecar.commit()
+                    return
+
+                def apply_receipts(primary) -> None:
+                    primary.execute("BEGIN IMMEDIATE")
+                    for receipt in receipts:
+                        row = primary.execute(
+                            "SELECT request_hash, amount_minor FROM provider_spend_reservations WHERE request_id = ?",
+                            (receipt["request_id"],),
+                        ).fetchone()
+                        if row is None or row["request_hash"] != receipt["request_hash"]:
+                            raise AbuseControlStorageError("Не удалось сверить резерв бокового журнала")
+                        actual = receipt["actual_amount_minor"] or 0
+                        amount = max(row["amount_minor"], actual)
+                        primary.execute(
+                            """
+                            UPDATE provider_spend_reservations
+                            SET amount_minor = ?, status = 'settled',
+                                response_json = COALESCE(response_json, ?), updated_at = ?
+                            WHERE request_id = ?
+                            """,
+                            (amount, receipt["response_json"], datetime.now(timezone.utc).isoformat(), receipt["request_id"]),
+                        )
+                    primary.commit()
+
+                _database_call(apply_receipts)
+                sidecar.executemany(
+                    "DELETE FROM provider_results WHERE request_id = ?",
+                    [(receipt["request_id"],) for receipt in receipts],
+                )
+                sidecar.commit()
+            except Exception:
+                sidecar.rollback()
+                raise
+    except (sqlite3.Error, OSError) as error:
+        raise AbuseControlStorageError("Не удалось сверить боковой журнал расходов") from error
+
+
 def get_provider_result(*, request_id: str, request_hash: str) -> dict | None:
+    try:
+        _reconcile_sidecar_results()
+    except AbuseControlStorageError:
+        # A saved sidecar result remains replayable while the primary DB is down.
+        pass
+
     def read_primary(db):
         row = db.execute(
             """
