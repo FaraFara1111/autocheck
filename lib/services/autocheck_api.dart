@@ -29,7 +29,7 @@ class AutoCheckApi {
         .replaceAll(RegExp(r'\s+'), '')
         .replaceAll('-', '')
         .toUpperCase();
-    final vehicleKey = '$normalizedVin|$normalizedPlate';
+    final vehicleKey = _shortReportVehicleKey(normalizedVin, normalizedPlate);
     final idempotencyKey = await _pendingShortReportKey(vehicleKey);
 
     try {
@@ -51,11 +51,8 @@ class AutoCheckApi {
 
       if (response.statusCode == 200) {
         if (decoded is Map<String, dynamic>) {
-          try {
-            await _clearPendingShortReportKey(vehicleKey, idempotencyKey);
-          } catch (_) {
-            // The server has already cached the successful response.
-          }
+          // Keep the key until the caller has durably saved the report locally.
+          // A retry after a crash can then replay the server's cached response.
           return decoded;
         }
         throw const FormatException('Сервер вернул данные в неизвестном формате');
@@ -79,6 +76,22 @@ class AutoCheckApi {
     } on http.ClientException {
       throw Exception('Не удалось подключиться к серверу. Проверьте адрес и доступность сервера');
     }
+  }
+
+  static String _shortReportVehicleKey(String vin, String plate) => '$vin|$plate';
+
+  static Future<void> acknowledgeShortReport({
+    String? vin,
+    String? plate,
+  }) async {
+    final normalizedVin = (vin ?? '').trim().toUpperCase();
+    final normalizedPlate = (plate ?? '')
+        .replaceAll(RegExp(r'\\s+'), '')
+        .replaceAll('-', '')
+        .toUpperCase();
+    final vehicleKey = _shortReportVehicleKey(normalizedVin, normalizedPlate);
+    final keys = await _pendingShortReportKey(vehicleKey);
+    await _clearPendingShortReportKey(vehicleKey, keys);
   }
 
   static Future<String> _pendingShortReportKey(String vehicleKey) {
