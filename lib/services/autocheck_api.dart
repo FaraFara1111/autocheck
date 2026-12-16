@@ -86,7 +86,7 @@ class AutoCheckApi {
   }) async {
     final normalizedVin = (vin ?? '').trim().toUpperCase();
     final normalizedPlate = (plate ?? '')
-        .replaceAll(RegExp(r'\\s+'), '')
+        .replaceAll(RegExp(r'\s+'), '')
         .replaceAll('-', '')
         .toUpperCase();
     final vehicleKey = _shortReportVehicleKey(normalizedVin, normalizedPlate);
