@@ -69,10 +69,12 @@ def initialize_auth_storage() -> None:
                 update_id INTEGER PRIMARY KEY,
                 processed_at TEXT NOT NULL,
                 chat_id INTEGER,
-                response_text TEXT
+                response_text TEXT,
+                delivered_chunks INTEGER NOT NULL DEFAULT 0
             );
             """
         )
+        db.execute("BEGIN IMMEDIATE")
         update_columns = {
             row["name"]
             for row in db.execute("PRAGMA table_info(telegram_processed_updates)")
@@ -81,6 +83,9 @@ def initialize_auth_storage() -> None:
             db.execute("ALTER TABLE telegram_processed_updates ADD COLUMN chat_id INTEGER")
         if "response_text" not in update_columns:
             db.execute("ALTER TABLE telegram_processed_updates ADD COLUMN response_text TEXT")
+        if "delivered_chunks" not in update_columns:
+            db.execute("ALTER TABLE telegram_processed_updates ADD COLUMN delivered_chunks INTEGER NOT NULL DEFAULT 0")
+        db.commit()
 
 
 def get_or_create_telegram_account(
@@ -222,6 +227,31 @@ def get_telegram_update_response(*, update_id: int) -> dict[str, Any] | None:
     if row["chat_id"] is None or row["response_text"] is None:
         return None
     return {"chat_id": row["chat_id"], "response_text": row["response_text"]}
+
+
+def get_telegram_delivery_progress(*, update_id: int) -> int:
+    if not isinstance(update_id, int) or update_id < 0:
+        return 0
+    initialize_auth_storage()
+    with _connect() as db:
+        row = db.execute(
+            "SELECT delivered_chunks FROM telegram_processed_updates WHERE update_id = ?",
+            (update_id,),
+        ).fetchone()
+    return max(0, int(row["delivered_chunks"] or 0)) if row else 0
+
+
+def save_telegram_delivery_progress(*, update_id: int, delivered_chunks: int) -> None:
+    if not isinstance(update_id, int) or update_id < 0 or not isinstance(delivered_chunks, int) or delivered_chunks < 0:
+        raise ValueError("Некорректный прогресс доставки Telegram")
+    initialize_auth_storage()
+    with _connect() as db:
+        cursor = db.execute(
+            "UPDATE telegram_processed_updates SET delivered_chunks = MAX(delivered_chunks, ?) WHERE update_id = ?",
+            (delivered_chunks, update_id),
+        )
+        if cursor.rowcount != 1:
+            raise RuntimeError("Telegram update claim is missing")
 
 
 def mark_telegram_update_ignored(*, update_id: int) -> None:
