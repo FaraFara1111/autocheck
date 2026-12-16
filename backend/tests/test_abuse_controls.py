@@ -699,6 +699,54 @@ class ShortCheckBudgetRouteTests(unittest.TestCase):
             ).fetchone()[0]
         self.assertEqual(reservations, 0)
 
+    def test_cached_short_report_replay_still_consumes_rate_limit(self):
+        class FakeProvider:
+            calls = 0
+
+            def status(self):
+                return {"ready": True}
+
+            def get_precheck(self, *, vin=None, plate=None):
+                self.calls += 1
+                return {
+                    "provider": "apipoint",
+                    "vin": vin,
+                    "price": "2.10",
+                    "data": {"vin": vin},
+                }
+
+        provider = FakeProvider()
+        with patch.dict(
+            "os.environ",
+            {
+                "AUTOCHECK_SHORT_CHECK_COST_RUB": "2.10",
+                "AUTOCHECK_PROVIDER_DAILY_BUDGET_RUB": "100.00",
+                "AUTOCHECK_PROVIDER_TOTAL_BUDGET_RUB": "100.00",
+            },
+        ), patch.object(main, "get_provider", return_value=provider), patch.object(
+            main, "decode_vin_with_nhtsa", return_value=None
+        ):
+            first = main.check_car(
+                main.CarRequest(vin=VIN), self.request,
+                idempotency_key="rate-limited-replay",
+            )
+            for _ in range(9):
+                self.assertEqual(
+                    main.check_car(
+                        main.CarRequest(vin=VIN), self.request,
+                        idempotency_key="rate-limited-replay",
+                    ),
+                    first,
+                )
+            with self.assertRaises(main.HTTPException) as error:
+                main.check_car(
+                    main.CarRequest(vin=VIN), self.request,
+                    idempotency_key="rate-limited-replay",
+                )
+
+        self.assertEqual(error.exception.status_code, 429)
+        self.assertEqual(provider.calls, 1)
+
     def test_existing_pending_key_is_checked_before_exhausted_budget(self):
         key = "pending-key-before-budget"
         request_id = hashlib.sha256(key.encode("utf-8")).hexdigest()

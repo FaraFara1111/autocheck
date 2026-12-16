@@ -24,7 +24,12 @@ class AutoCheckApi {
     String? plate,
   }) async {
     final uri = Uri.parse('$baseUrl/check-car');
-    final vehicleKey = _shortReportVehicleKey(vin, plate);
+    final normalizedVin = (vin ?? '').trim().toUpperCase();
+    final normalizedPlate = (plate ?? '')
+        .replaceAll(RegExp(r'\s+'), '')
+        .replaceAll('-', '')
+        .toUpperCase();
+    final vehicleKey = '$normalizedVin|$normalizedPlate';
     final idempotencyKey = await _pendingShortReportKey(vehicleKey);
 
     try {
@@ -36,8 +41,8 @@ class AutoCheckApi {
               'Idempotency-Key': idempotencyKey,
             },
             body: jsonEncode({
-              'vin': vin,
-              'plate': plate,
+              'vin': normalizedVin.isEmpty ? null : normalizedVin,
+              'plate': normalizedPlate.isEmpty ? null : normalizedPlate,
             }),
           )
           .timeout(const Duration(seconds: 60));
@@ -74,14 +79,6 @@ class AutoCheckApi {
     } on http.ClientException {
       throw Exception('Не удалось подключиться к серверу. Проверьте адрес и доступность сервера');
     }
-  }
-
-  static String _shortReportVehicleKey(String? vin, String? plate) {
-    final normalizedPlate = (plate ?? '')
-        .replaceAll(RegExp(r'\s+'), '')
-        .replaceAll('-', '')
-        .toUpperCase();
-    return '${vin?.trim().toUpperCase() ?? ''}|$normalizedPlate';
   }
 
   static Future<String> _pendingShortReportKey(String vehicleKey) {

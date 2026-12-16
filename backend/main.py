@@ -358,25 +358,14 @@ def check_car(
             detail="Этот Idempotency-Key уже использован для другого автомобиля",
         ) from error
     if cached_result is not None:
+        # Replays are cheap for the provider, but still count toward public read throttling.
+        enforce_rate_limit(http_request, action="short_report", limit=10, window_seconds=300)
         return cached_result
 
     if car.vin and not VIN_PATTERN.fullmatch(car.vin):
         raise HTTPException(status_code=400, detail="Некорректный VIN")
     if car.plate and not PLATE_PATTERN.fullmatch(car.plate):
         raise HTTPException(status_code=400, detail="Некорректный госномер")
-
-    try:
-        ensure_request_not_in_progress(request_id=request_id, request_hash=request_hash)
-    except ProviderRequestConflict as error:
-        raise HTTPException(status_code=409, detail="Этот Idempotency-Key уже использован для другого автомобиля") from error
-    except ProviderRequestInProgress as error:
-        raise HTTPException(
-            status_code=409,
-            detail="Запрос с этим Idempotency-Key уже выполняется или требует сверки; повторите с тем же ключом",
-            headers={"Retry-After": "2"},
-        ) from error
-    except AbuseControlStorageError as error:
-        raise HTTPException(status_code=503, detail="Состояние предыдущего запроса временно недоступно") from error
 
     try:
         ensure_request_not_in_progress(request_id=request_id, request_hash=request_hash)
