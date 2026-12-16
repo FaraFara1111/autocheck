@@ -602,7 +602,6 @@ def check_car_full(
     account=Depends(current_account),
     idempotency_key: str | None = None,
 ):
-    enforce_rate_limit(http_request, action="full_report", limit=3, window_seconds=300)
     """Paid full report: call the provider only for an account with a check,
     and debit exactly one check only after a non-empty provider report arrives.
     """
@@ -622,6 +621,7 @@ def check_car_full(
             current_balance = get_wallet_balance(account_id=account["account_id"])
             return {**previous_purchase["report_payload"], "wallet": current_balance}
 
+    enforce_rate_limit(http_request, action="full_report", limit=3, window_seconds=300)
     balance = get_wallet_balance(account_id=account["account_id"])
     if balance["total_checks"] < 1:
         raise HTTPException(
