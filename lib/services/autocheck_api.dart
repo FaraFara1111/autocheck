@@ -90,8 +90,16 @@ class AutoCheckApi {
         .replaceAll('-', '')
         .toUpperCase();
     final vehicleKey = _shortReportVehicleKey(normalizedVin, normalizedPlate);
-    final keys = await _pendingShortReportKey(vehicleKey);
-    await _clearPendingShortReportKey(vehicleKey, keys);
+    await _serializeStorage(() async {
+      final keys = await _readPendingShortReportKeys();
+      if (!keys.containsKey(vehicleKey)) return;
+      keys.remove(vehicleKey);
+      if (keys.isEmpty) {
+        await _storage.delete(key: _shortReportKeysStorageKey);
+      } else {
+        await _writePendingShortReportKeys(keys);
+      }
+    });
   }
 
   static Future<String> _pendingShortReportKey(String vehicleKey) {
