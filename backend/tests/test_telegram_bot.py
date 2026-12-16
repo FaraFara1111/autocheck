@@ -11,6 +11,7 @@ try:
         get_or_create_telegram_account,
         get_telegram_account,
         get_telegram_update_response,
+        register_account,
     )
     from backend.telegram_bot import process_update
 except ImportError:
@@ -105,6 +106,57 @@ class TelegramAccountTests(unittest.TestCase):
         self.assertEqual(api_call.call_args_list[0].args[0], "sendMessage")
         self.assertEqual(api_call.call_args_list[1].args[0], "sendMessage")
         self.assertIsNotNone(get_telegram_account(telegram_user_id=555))
+
+    def test_public_registration_cannot_claim_reserved_telegram_email(self):
+        with self.assertRaises(ValueError):
+            register_account(
+                email="telegram_123@telegram.autocheck.invalid",
+                password="long-enough-password",
+            )
+        with self.assertRaises(ValueError):
+            register_account(
+                email="telegram_123@users.autocheck.invalid",
+                password="long-enough-password",
+            )
+
+    def test_photo_only_update_is_terminally_ignored(self):
+        update = {
+            "update_id": 7003,
+            "message": {
+                "chat": {"id": 557, "type": "private"},
+                "from": {"id": 557},
+                "photo": [{"file_id": "photo"}],
+            },
+        }
+        with patch("backend.telegram_bot._api_call") as api_call:
+            process_update(update)
+            process_update(update)
+        api_call.assert_not_called()
+        self.assertEqual(get_telegram_update_response(update_id=7003), {"ignored": True})
+
+    def test_short_report_delivery_failure_replays_original_report(self):
+        update = {
+            "update_id": 7004,
+            "message": {
+                "chat": {"id": 558, "type": "private"},
+                "from": {"id": 558},
+                "text": "/short 1HGCM82633A004352",
+            },
+        }
+        with patch("backend.telegram_bot._api_call", side_effect=[RuntimeError("offline"), {"ok": True}]) as api_call:
+            with patch("backend.main.check_car", return_value={
+                "vin": "1HGCM82633A004352",
+                "plate": None,
+                "precheck": {"history": "report-result"},
+            }) as check_car:
+                with self.assertRaises(RuntimeError):
+                    process_update(update)
+                process_update(update)
+        self.assertEqual(check_car.call_count, 1)
+        self.assertEqual(api_call.call_count, 2)
+        saved = get_telegram_update_response(update_id=7004)
+        self.assertIn("report-result", saved["response_text"])
+        self.assertNotIn("Ошибка проверки", saved["response_text"])
 
 
 class TelegramWebhookTests(unittest.IsolatedAsyncioTestCase):
