@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import ipaddress
+import logging
 import os
 import sqlite3
 import threading
@@ -15,6 +16,8 @@ try:
     from . import wallet
 except ImportError:
     import wallet
+
+logger = logging.getLogger(__name__)
 
 _READY_DATABASES: set[str] = set()
 _READY_LOCK = threading.Lock()
