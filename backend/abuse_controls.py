@@ -8,7 +8,7 @@ import sqlite3
 import threading
 import time
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation, ROUND_CEILING
 
 try:
@@ -39,6 +39,13 @@ class ProviderRequestConflict(Exception):
 
 class ProviderRequestInProgress(Exception):
     pass
+
+
+class ProviderRequestUncertain(Exception):
+    """The reservation outlived its execution lease; provider billing may be unknown."""
+
+
+RESERVATION_LEASE_SECONDS = 120
 
 
 def _ensure_storage(db) -> None:
@@ -81,6 +88,8 @@ def _ensure_storage(db) -> None:
         db.execute("ALTER TABLE provider_spend_reservations ADD COLUMN request_hash TEXT")
     if "response_json" not in columns:
         db.execute("ALTER TABLE provider_spend_reservations ADD COLUMN response_json TEXT")
+    if "lease_expires_at" not in columns:
+        db.execute("ALTER TABLE provider_spend_reservations ADD COLUMN lease_expires_at TEXT")
     db.execute(
         """
         CREATE INDEX IF NOT EXISTS idx_provider_spend_day
@@ -160,12 +169,17 @@ def check_rate_limit_available(
     _database_call(check)
 
 
-def ensure_request_not_in_progress(*, request_id: str, request_hash: str) -> None:
-    """Reject a known in-flight/indeterminate operation before new-request limits."""
+def ensure_request_not_in_progress(
+    *, request_id: str, request_hash: str, now: datetime | None = None
+) -> None:
+    """Distinguish a live reservation from an expired, uncertain provider attempt."""
+    current = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+
     def check(db) -> None:
         row = db.execute(
             """
-            SELECT request_hash, response_json FROM provider_spend_reservations
+            SELECT request_hash, response_json, lease_expires_at
+            FROM provider_spend_reservations
             WHERE request_id = ?
             """,
             (request_id,),
@@ -174,8 +188,17 @@ def ensure_request_not_in_progress(*, request_id: str, request_hash: str) -> Non
             return
         if row["request_hash"] != request_hash:
             raise ProviderRequestConflict
-        if not row["response_json"]:
-            raise ProviderRequestInProgress
+        if row["response_json"]:
+            return
+        lease = row["lease_expires_at"]
+        try:
+            lease_expiry = datetime.fromisoformat(lease) if lease else None
+        except ValueError:
+            lease_expiry = None
+        if lease_expiry is None or lease_expiry <= current:
+            raise ProviderRequestUncertain
+
+        raise ProviderRequestInProgress
 
     _database_call(check)
 
@@ -328,7 +351,7 @@ def reserve_provider_spend(
     def reserve(db) -> None:
         previous = db.execute(
             """
-            SELECT request_hash, response_json FROM provider_spend_reservations
+            SELECT request_hash, response_json, lease_expires_at FROM provider_spend_reservations
             WHERE request_id = ?
             """,
             (request_id,),
@@ -338,6 +361,13 @@ def reserve_provider_spend(
                 raise ProviderRequestConflict
             if previous["response_json"]:
                 return {"status": "completed", "response": _decode_json(previous["response_json"])}
+            lease = previous["lease_expires_at"]
+            try:
+                lease_expiry = datetime.fromisoformat(lease) if lease else None
+            except ValueError:
+                lease_expiry = None
+            if lease_expiry is None or lease_expiry <= current:
+                raise ProviderRequestUncertain
             raise ProviderRequestInProgress
 
         daily = db.execute(
@@ -384,10 +414,13 @@ def reserve_provider_spend(
         db.execute(
             """
             INSERT INTO provider_spend_reservations
-                (request_id, spend_day, amount_minor, status, request_hash, created_at, updated_at)
-            VALUES (?, ?, ?, 'reserved', ?, ?, ?)
+                (request_id, spend_day, amount_minor, status, request_hash, created_at, updated_at, lease_expires_at)
+            VALUES (?, ?, ?, 'reserved', ?, ?, ?, ?)
             """,
-            (request_id, day, amount_minor, request_hash, timestamp, timestamp),
+            (
+                request_id, day, amount_minor, request_hash, timestamp, timestamp,
+                (current + timedelta(seconds=RESERVATION_LEASE_SECONDS)).isoformat(),
+            ),
         )
         db.commit()
         return {"status": "reserved"}
@@ -432,7 +465,8 @@ def settle_provider_spend(
             """
             UPDATE provider_spend_reservations
             SET amount_minor = ?, status = 'settled',
-                response_json = COALESCE(?, response_json), updated_at = ?
+                response_json = COALESCE(?, response_json), updated_at = ?,
+                lease_expires_at = NULL
             WHERE request_id = ?
             """,
             (
