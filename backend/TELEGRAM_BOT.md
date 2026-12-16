@@ -63,7 +63,7 @@ Run exactly one worker replica until job claiming is upgraded and verified for m
 2. Configure API and worker with the same PostgreSQL service and server-side provider keys.
 3. Verify `/health/database` reports PostgreSQL healthy.
 4. Start one worker replica and confirm it can read the shared report-job table.
-5. Register the Telegram webhook at `https://<AutoCheck-domain>/telegram/webhook` with Telegram's `setWebhook` method and the configured `secret_token`.
+5. Set `TELEGRAM_WEBHOOK_URL=https://<AutoCheck-domain>/telegram/webhook` and `TELEGRAM_WEBHOOK_SECRET` on the API service. Register the webhook once with `python -m backend.register_telegram_webhook`; the helper validates HTTPS and never prints the bot token or secret.
 6. Test `/start`, one free ApiPoint check, balance and report history.
 7. Keep Stars invoices disabled until the owner explicitly approves the Stars price.
 8. After approval, make one controlled Stars test purchase and verify PDF delivery, duplicate-update handling and refund behavior.
