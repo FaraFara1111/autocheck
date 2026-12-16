@@ -517,7 +517,8 @@ class ShortCheckBudgetRouteTests(unittest.TestCase):
                 return {
                     "provider": "apipoint",
                     "vin": vin,
-                    "price": "2.10",
+                    # Simulate provider price above estimate; recovery must reconcile it.
+                    "price": "5.30",
                     "data": {"vin": vin, "vehicle": {"make": "Test"}},
                 }
 
@@ -535,7 +536,7 @@ class ShortCheckBudgetRouteTests(unittest.TestCase):
             "os.environ",
             {
                 "AUTOCHECK_SHORT_CHECK_COST_RUB": "2.10",
-                "AUTOCHECK_PROVIDER_DAILY_BUDGET_RUB": "10.00",
+                "AUTOCHECK_PROVIDER_DAILY_BUDGET_RUB": "5.30",
                 "AUTOCHECK_PROVIDER_TOTAL_BUDGET_RUB": "10.00",
             },
         ), patch.object(main, "get_provider", return_value=provider), patch.object(
@@ -560,8 +561,16 @@ class ShortCheckBudgetRouteTests(unittest.TestCase):
                 self.request,
                 idempotency_key="replay-after-db-failure",
             )
+            # Reconciliation must charge the actual 5.30 ₽ before new requests.
+            with self.assertRaises(main.HTTPException) as budget_error:
+                main.check_car(
+                    main.CarRequest(vin="1HGCM82633A004352"),
+                    self.request,
+                    idempotency_key="new-request-after-sidecar-recovery",
+                )
 
         self.assertEqual(replay, first)
+        self.assertEqual(budget_error.exception.status_code, 429)
         self.assertEqual(provider.calls, 1)
 
     def test_idempotency_key_replays_only_matching_vehicle_request(self):
