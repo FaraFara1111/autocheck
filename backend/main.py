@@ -259,6 +259,10 @@ async def telegram_webhook(
         secret, x_telegram_bot_api_secret_token
     ):
         raise HTTPException(status_code=403, detail="Invalid Telegram webhook secret")
+    # Operator kill switch: disable all Telegram command processing without
+    # relying on token removal or webhook deletion.
+    if os.getenv("AUTOCHECK_TELEGRAM_ENABLED", "true").strip().lower() not in {"1", "true", "yes", "on"}:
+        raise HTTPException(status_code=503, detail="Telegram bot is temporarily disabled")
     max_body_size = 1024 * 1024
     content_length = request.headers.get("content-length")
     if content_length is not None:
