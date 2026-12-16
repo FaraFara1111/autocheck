@@ -606,10 +606,21 @@ def check_car_full(
     and debit exactly one check only after a non-empty provider report arrives.
     """
     charge_key = idempotency_key or str(uuid.uuid4())
+    if not re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", charge_key):
+        raise HTTPException(status_code=400, detail="Некорректный Idempotency-Key")
+    request_fingerprint = hashlib.sha256(
+        json.dumps(
+            {"vin": car.vin, "plate": car.plate},
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
+    ).hexdigest()
     if idempotency_key:
         previous_purchase = get_charged_report(
             account_id=account["account_id"],
             idempotency_key=charge_key,
+            request_fingerprint=request_fingerprint,
         )
         if previous_purchase is not None:
             if previous_purchase["report_payload"] is None:
@@ -681,6 +692,7 @@ def check_car_full(
             account_id=account["account_id"],
             idempotency_key=charge_key,
             report_payload=report_payload,
+            request_fingerprint=request_fingerprint,
         )
     except ValueError as error:
         raise HTTPException(status_code=402, detail=str(error)) from error
