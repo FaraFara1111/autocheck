@@ -701,6 +701,11 @@ def check_car_full(
         )
     except ValueError as error:
         raise HTTPException(status_code=402, detail=str(error)) from error
+    if charge.get("idempotency_conflict"):
+        raise HTTPException(
+            status_code=409,
+            detail="Этот Idempotency-Key уже использован для другого автомобиля",
+        )
     if charge.get("report_payload") is None:
         raise HTTPException(
             status_code=424,
