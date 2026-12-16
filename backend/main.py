@@ -37,7 +37,7 @@ try:
     from .report import build_empty_report, normalize_apipoint_report
     from .providers import get_provider, get_provider_status
     from .providers.base import ProviderError, ProviderNotConfigured
-    from .wallet_charges import consume_check
+    from .wallet_charges import consume_check, get_charged_report
     from .vin_decoder import decode_vin_with_nhtsa
     from .auth import (
         is_admin_account,
@@ -73,7 +73,7 @@ except ImportError:
     from report import build_empty_report, normalize_apipoint_report
     from providers import get_provider, get_provider_status
     from providers.base import ProviderError, ProviderNotConfigured
-    from wallet_charges import consume_check
+    from wallet_charges import consume_check, get_charged_report
     from vin_decoder import decode_vin_with_nhtsa
     from auth import (
         is_admin_account,
@@ -606,6 +606,22 @@ def check_car_full(
     """Paid full report: call the provider only for an account with a check,
     and debit exactly one check only after a non-empty provider report arrives.
     """
+    charge_key = idempotency_key or str(uuid.uuid4())
+    if idempotency_key:
+        previous_purchase = get_charged_report(
+            account_id=account["account_id"],
+            idempotency_key=charge_key,
+        )
+        if previous_purchase is not None:
+            if previous_purchase["report_payload"] is None:
+                raise HTTPException(
+                    status_code=424,
+                    detail="Списание уже зафиксировано, но отчёт требует сверки; повторное списание заблокировано",
+                    headers={"X-AutoCheck-Request-State": "uncertain"},
+                )
+            current_balance = get_wallet_balance(account_id=account["account_id"])
+            return {**previous_purchase["report_payload"], "wallet": current_balance}
+
     balance = get_wallet_balance(account_id=account["account_id"])
     if balance["total_checks"] < 1:
         raise HTTPException(
@@ -645,20 +661,12 @@ def check_car_full(
             detail="Поставщик не вернул содержательные данные отчёта; проверка не списана",
         )
 
-    try:
-        charge = consume_check(
-            account_id=account["account_id"],
-            idempotency_key=(idempotency_key or str(uuid.uuid4())),
-        )
-    except ValueError as error:
-        raise HTTPException(status_code=402, detail=str(error)) from error
-
     normalized_report = normalize_apipoint_report(
         report_data,
         vin=provider_result.get("vin") or car.vin,
         plate=provider_result.get("plate") or car.plate,
     )
-    return {
+    report_payload = {
         "status": "full",
         "vin": provider_result.get("vin") or car.vin,
         "plate": provider_result.get("plate") or car.plate,
@@ -666,6 +674,20 @@ def check_car_full(
         "provider_price_rub": provider_result.get("price"),
         "report": normalized_report,
         "provider_raw": report_data,
-        "wallet": charge["balance"],
         "message": "Полный отчёт получен. Неопознанные поля сохранены в исходных данных поставщика.",
     }
+    try:
+        charge = consume_check(
+            account_id=account["account_id"],
+            idempotency_key=charge_key,
+            report_payload=report_payload,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=402, detail=str(error)) from error
+    if charge.get("report_payload") is None:
+        raise HTTPException(
+            status_code=424,
+            detail="Списание уже зафиксировано, но сохранённый отчёт недоступен; повторное списание заблокировано",
+            headers={"X-AutoCheck-Request-State": "uncertain"},
+        )
+    return {**charge["report_payload"], "wallet": charge["balance"]}
