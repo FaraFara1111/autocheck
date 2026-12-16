@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import json
 from typing import Any
 
 try:
@@ -10,7 +11,7 @@ except ImportError:
     from wallet import _connect, initialize_wallet_storage
 
 
-def consume_check(*, account_id: str, idempotency_key: str) -> dict[str, Any]:
+def consume_check(*, account_id: str, idempotency_key: str, report_payload: dict[str, Any] | None = None) -> dict[str, Any]:
     """Consume one check, spending gift checks before paid checks.
 
     Call this only after a full report has been successfully obtained and
@@ -33,15 +34,19 @@ def consume_check(*, account_id: str, idempotency_key: str) -> dict[str, Any]:
                 idempotency_key TEXT NOT NULL,
                 source TEXT NOT NULL CHECK (source IN ('gift', 'paid')),
                 created_at TEXT NOT NULL,
+                report_json TEXT,
                 PRIMARY KEY (account_id, idempotency_key)
             )
             """
         )
+        columns = {row["name"] for row in db.execute("PRAGMA table_info(wallet_check_charges)")}
+        if "report_json" not in columns:
+            db.execute("ALTER TABLE wallet_check_charges ADD COLUMN report_json TEXT")
         db.execute("BEGIN IMMEDIATE")
 
         previous = db.execute(
             """
-            SELECT source FROM wallet_check_charges
+            SELECT source, report_json FROM wallet_check_charges
             WHERE account_id = ? AND idempotency_key = ?
             """,
             (account_id, idempotency_key),
@@ -59,6 +64,7 @@ def consume_check(*, account_id: str, idempotency_key: str) -> dict[str, Any]:
                 "success": True,
                 "already_charged": True,
                 "charged_from": previous["source"],
+                "report_payload": json.loads(previous["report_json"]) if previous["report_json"] else None,
                 "balance": {
                     "paid_checks": paid,
                     "gift_checks": gifted,
@@ -92,10 +98,10 @@ def consume_check(*, account_id: str, idempotency_key: str) -> dict[str, Any]:
         db.execute(
             """
             INSERT INTO wallet_check_charges
-                (account_id, idempotency_key, source, created_at)
-            VALUES (?, ?, ?, ?)
+                (account_id, idempotency_key, source, created_at, report_json)
+            VALUES (?, ?, ?, ?, ?)
             """,
-            (account_id, idempotency_key, source, now),
+            (account_id, idempotency_key, source, now, json.dumps(report_payload, ensure_ascii=False) if report_payload is not None else None),
         )
         db.execute(
             """
@@ -122,9 +128,31 @@ def consume_check(*, account_id: str, idempotency_key: str) -> dict[str, Any]:
         "success": True,
         "already_charged": False,
         "charged_from": source,
+        "report_payload": report_payload,
         "balance": {
             "paid_checks": balance["paid_checks"],
             "gift_checks": balance["gift_checks"],
             "total_checks": balance["paid_checks"] + balance["gift_checks"],
         },
     }
+
+
+def get_charged_report(*, account_id: str, idempotency_key: str) -> dict[str, Any] | None:
+    """Return a report committed atomically with a wallet debit, if one exists."""
+    initialize_wallet_storage()
+    with _connect() as db:
+        columns = {row["name"] for row in db.execute("PRAGMA table_info(wallet_check_charges)")}
+        if "report_json" not in columns:
+            return None
+        row = db.execute(
+            """
+            SELECT report_json FROM wallet_check_charges
+            WHERE account_id = ? AND idempotency_key = ?
+            """,
+            (account_id, idempotency_key),
+        ).fetchone()
+    if row is None:
+        return None
+    if not row["report_json"]:
+        return {"charged": True, "report_payload": None}
+    return {"charged": True, "report_payload": json.loads(row["report_json"])}
