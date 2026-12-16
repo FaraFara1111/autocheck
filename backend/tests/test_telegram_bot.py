@@ -159,9 +159,10 @@ class TelegramAccountTests(unittest.TestCase):
             process_update(update)
             process_update(update)
 
-        self.assertEqual(api_call.call_count, 2)
+        # The first delivery was confirmed and its progress persisted; a
+        # duplicate update must not send the same message a second time.
+        self.assertEqual(api_call.call_count, 1)
         self.assertEqual(api_call.call_args_list[0].args[0], "sendMessage")
-        self.assertEqual(api_call.call_args_list[1].args[0], "sendMessage")
         self.assertIsNotNone(get_telegram_account(telegram_user_id=555))
 
     def test_telegram_delivery_progress_is_persisted_and_monotonic(self):
