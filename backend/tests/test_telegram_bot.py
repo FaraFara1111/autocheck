@@ -197,6 +197,7 @@ class TelegramAccountTests(unittest.TestCase):
         self.assertIn("complete", saved["response_text"])
 
     def test_short_report_delivery_failure_replays_original_report(self):
+        get_or_create_telegram_account(telegram_user_id=558)
         update = {
             "update_id": 7004,
             "message": {
