@@ -591,6 +591,15 @@ class _HomeScreenState extends State<HomeScreen> {
         plate: plate.isEmpty ? null : plate,
       );
       await VehicleStore.saveCheck(vin: vin, plate: plate, result: result);
+      try {
+        await AutoCheckApi.acknowledgeShortReport(
+          vin: vin.isEmpty ? null : vin,
+          plate: plate.isEmpty ? null : plate,
+        );
+      } catch (_) {
+        // Keep the idempotency key if acknowledgement storage fails.
+        // The next check can replay the already saved server response.
+      }
       if (!mounted) return;
       await Navigator.push(
         context,
