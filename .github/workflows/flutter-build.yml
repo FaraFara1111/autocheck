@@ -1,6 +1,9 @@
 name: Flutter Android build
 
 on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
   workflow_dispatch:
@@ -23,5 +26,7 @@ jobs:
           cache: true
       - name: Install dependencies
         run: flutter pub get
+      - name: Run Flutter tests
+        run: flutter test
       - name: Build debug APK
         run: flutter build apk --debug
