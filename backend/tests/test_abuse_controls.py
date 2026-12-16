@@ -8,7 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from threading import Event, Thread
 from unittest.mock import patch
@@ -254,6 +254,29 @@ raise SystemExit(1)
         with ThreadPoolExecutor(max_workers=8) as pool:
             outcomes = list(pool.map(reserve, range(8)))
         self.assertEqual(sum(outcomes), 2)
+
+    def test_active_reservation_is_distinct_from_expired_uncertain_attempt(self):
+        fixed_now = datetime(2026, 12, 16, 12, tzinfo=timezone.utc)
+        abuse_controls.reserve_provider_spend(
+            request_id="active-lease",
+            request_hash="active-hash",
+            amount_minor=210,
+            daily_cap_minor=420,
+            total_cap_minor=420,
+            now=fixed_now,
+        )
+        with self.assertRaises(abuse_controls.ProviderRequestInProgress):
+            abuse_controls.ensure_request_not_in_progress(
+                request_id="active-lease",
+                request_hash="active-hash",
+                now=fixed_now + timedelta(seconds=60),
+            )
+        with self.assertRaises(abuse_controls.ProviderRequestUncertain):
+            abuse_controls.ensure_request_not_in_progress(
+                request_id="active-lease",
+                request_hash="active-hash",
+                now=fixed_now + timedelta(seconds=121),
+            )
 
     def test_timeout_reservation_remains_counted_conservatively(self):
         abuse_controls.reserve_provider_spend(
