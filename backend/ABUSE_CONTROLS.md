@@ -27,11 +27,15 @@ call.
 
 ## Monitoring and recovery
 
-Monitor backend logs for `provider_result_sidecar_fallback`. This marker
-means the provider returned a result but the primary spend ledger could not
-persist it; inspect the matching `request_id` and verify the sidecar file is
-present on persistent storage. Do not delete sidecar records or manually
-release reservations while a provider outcome is uncertain.
+The primary SQLite database is the sole source of truth for reservations and
+completed responses. If the provider returns a result but the database cannot
+persist it, the API returns HTTP 503 and leaves the reservation in place. A
+retry with the same idempotency key returns HTTP 409 rather than calling the
+provider again. The report may need manual support/reconciliation; do not
+release an uncertain reservation or retry with a new key until the provider
+billing outcome is checked. This deliberate fail-closed behavior avoids a
+second independent journal whose backup could be out of sync with the wallet
+and spend ledger.
 
 Distinguish HTTP 429 (request-rate or configured spend ceiling reached) from
 HTTP 503 (abuse-control storage/configuration unavailable). Check the configured
@@ -59,14 +63,14 @@ application can validate the actual peer against this allowlist. Do not trust
 arbitrary client-provided proxy headers or broad public CIDRs.
 
 The mobile client stores a short-report idempotency key in secure storage and
-reuses it after an uncertain network failure. The backend stores completed
-responses with their budget reservations; if the primary database is
-temporarily unavailable after the provider responds, a sidecar SQLite journal
-stores the response for replay. Keep the primary and sidecar files on the same
-persistent local disk and include both in backup/restore procedures. If both
-stores are unavailable, the response cannot be durably recovered; the
-conservative spend reservation is retained whenever the primary database is
-available.
+reuses it after an uncertain network failure. Completed responses and their
+spend reservations are committed together in the single primary database.
+There is no sidecar database: backups and restores therefore have one
+authoritative consistency boundary. If the primary database is unavailable
+after the provider responds, the response cannot be durably recovered and the
+reservation remains pending; the same key is blocked to prevent a duplicate
+provider call. Operators must reconcile uncertain provider billing before
+manually releasing a reservation or authorizing a fresh request.
 
 The existing per-client short-report limit is 10 requests per 5-minute fixed
 window. IPv4 addresses are limited individually and IPv6 addresses by `/64`.
