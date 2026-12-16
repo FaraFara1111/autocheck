@@ -807,7 +807,7 @@ class ShortCheckBudgetRouteTests(unittest.TestCase):
 
     def test_existing_pending_key_is_checked_before_exhausted_budget(self):
         key = "pending-key-before-budget"
-        request_id = hashlib.sha256(key.encode("utf-8")).hexdigest()
+        request_id = hashlib.sha256(f"http:{key}".encode("utf-8")).hexdigest()
         request_payload = json.dumps(
             {"vin": VIN, "plate": None},
             ensure_ascii=False,
