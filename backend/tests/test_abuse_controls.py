@@ -69,6 +69,13 @@ class AbuseControlTests(unittest.TestCase):
         self.temp_dir.cleanup()
 
     def test_rate_limit_cleanup_index_exists(self):
+        abuse_controls.check_rate_limit(
+            action="index-test",
+            client_ip="192.0.2.9/32",
+            limit=1,
+            window_seconds=300,
+            now=1_800_000_000,
+        )
         with wallet._connect() as db:
             indexes = {
                 row["name"]
