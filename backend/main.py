@@ -1,4 +1,6 @@
+import asyncio
 import hashlib
+import hmac
 import json
 import logging
 import os
@@ -46,6 +48,7 @@ try:
     )
     from .wallet import get_wallet_balance, get_wallet_ledger, redeem_promo_code
     from .admin import get_admin_overview, list_users, adjust_user_wallet, admin_create_promo
+    from .telegram_bot import configure_webhook, process_update
 except ImportError:
     # Also supports running Uvicorn from inside the backend folder.
     from abuse_controls import (
@@ -81,6 +84,7 @@ except ImportError:
     )
     from wallet import get_wallet_balance, get_wallet_ledger, redeem_promo_code
     from admin import get_admin_overview, list_users, adjust_user_wallet, admin_create_promo
+    from telegram_bot import configure_webhook, process_update
 
 app = FastAPI(
     title="AutoCheck API",
@@ -233,6 +237,66 @@ def home():
 @app.get("/health")
 def health():
     return {"status": "healthy"}
+
+
+@app.on_event("startup")
+async def configure_telegram_webhook_on_startup():
+    """Register Telegram's webhook when all required secrets are configured."""
+    try:
+        await asyncio.to_thread(configure_webhook)
+    except Exception:
+        logger.exception("Telegram webhook configuration failed; API startup continues")
+
+
+@app.post("/telegram/webhook")
+async def telegram_webhook(
+    request: Request,
+    x_telegram_bot_api_secret_token: str | None = Header(default=None),
+):
+    """Receive authenticated Telegram updates."""
+    secret = os.getenv("TELEGRAM_WEBHOOK_SECRET", "").strip()
+    if not secret or not x_telegram_bot_api_secret_token or not hmac.compare_digest(
+        secret, x_telegram_bot_api_secret_token
+    ):
+        raise HTTPException(status_code=403, detail="Invalid Telegram webhook secret")
+    max_body_size = 1024 * 1024
+    content_length = request.headers.get("content-length")
+    if content_length is not None:
+        try:
+            declared_size = int(content_length)
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail="Invalid Content-Length") from error
+        if declared_size < 0:
+            raise HTTPException(status_code=400, detail="Invalid Content-Length")
+        if declared_size > max_body_size:
+            raise HTTPException(status_code=413, detail="Telegram update is too large")
+
+    body_chunks = []
+    body_size = 0
+    async for chunk in request.stream():
+        body_size += len(chunk)
+        if body_size > max_body_size:
+            raise HTTPException(status_code=413, detail="Telegram update is too large")
+        body_chunks.append(chunk)
+    body = b"".join(body_chunks)
+    try:
+        update = json.loads(body)
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise HTTPException(status_code=400, detail="Invalid Telegram update") from error
+    if not isinstance(update, dict):
+        raise HTTPException(status_code=400, detail="Invalid Telegram update")
+    try:
+        await asyncio.to_thread(process_update, update)
+    except Exception as error:
+        # The update is claimed before any paid operation. A saved reply is
+        # replayed on Telegram retries; an unsaved pending update never repeats
+        # the provider call or wallet debit.
+        logger.exception("Telegram update processing failed")
+        raise HTTPException(
+            status_code=503,
+            detail="Telegram update processing failed; a safe retry may redeliver the saved reply",
+        ) from error
+    return {"ok": True}
 
 
 @app.post("/auth/register")

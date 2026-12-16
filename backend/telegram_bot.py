@@ -1,0 +1,279 @@
+"""Telegram webhook adapter for AutoCheck.
+
+The bot uses Telegram's HTTPS webhook API and never exposes provider credentials.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+from contextvars import ContextVar
+import logging
+import os
+import urllib.error
+import urllib.request
+from typing import Any
+
+try:
+    from .auth import (
+        claim_telegram_update,
+        get_or_create_telegram_account,
+        get_telegram_account,
+        get_telegram_update_response,
+        save_telegram_update_response,
+    )
+    from .wallet import get_wallet_balance
+except ImportError:
+    from auth import (
+        claim_telegram_update,
+        get_or_create_telegram_account,
+        get_telegram_account,
+        get_telegram_update_response,
+        save_telegram_update_response,
+    )
+    from wallet import get_wallet_balance
+
+logger = logging.getLogger(__name__)
+_CURRENT_UPDATE_ID: ContextVar[int | None] = ContextVar("telegram_update_id", default=None)
+
+
+class TelegramConfigurationError(RuntimeError):
+    pass
+
+
+def _api_call(method: str, payload: dict[str, Any]) -> dict[str, Any]:
+    token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+    if not token:
+        raise TelegramConfigurationError("Telegram bot token is not configured")
+    url = f"https://api.telegram.org/bot{token}/{method}"
+    request = urllib.request.Request(
+        url,
+        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=15) as response:
+            result = json.loads(response.read().decode("utf-8"))
+    except (urllib.error.URLError, TimeoutError, ValueError) as error:
+        raise RuntimeError(f"Telegram API request failed: {type(error).__name__}") from error
+    if not isinstance(result, dict) or not result.get("ok"):
+        raise RuntimeError("Telegram API rejected the request")
+    return result
+
+
+def send_message(chat_id: int, text: str) -> None:
+    # Persist the reply before sending so a webhook retry can redeliver it
+    # without repeating a provider call or wallet debit.
+    message_text = text[:4000]
+    update_id = _CURRENT_UPDATE_ID.get()
+    if update_id is not None:
+        save_telegram_update_response(
+            update_id=update_id,
+            chat_id=chat_id,
+            response_text=message_text,
+        )
+    _api_call("sendMessage", {"chat_id": chat_id, "text": message_text})
+
+
+def configure_webhook() -> bool:
+    token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+    public_url = os.getenv("AUTOCHECK_PUBLIC_URL", "").strip().rstrip("/")
+    secret = os.getenv("TELEGRAM_WEBHOOK_SECRET", "").strip()
+    if not token:
+        logger.info("Telegram bot is disabled: TELEGRAM_BOT_TOKEN is not set")
+        return False
+    if not public_url or not secret:
+        logger.warning(
+            "Telegram bot token is set but AUTOCHECK_PUBLIC_URL or TELEGRAM_WEBHOOK_SECRET is missing"
+        )
+        return False
+    if not public_url.startswith("https://"):
+        raise TelegramConfigurationError("AUTOCHECK_PUBLIC_URL must use HTTPS")
+    allowed_secret_chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-"
+    if len(secret) < 32 or not all(ch in allowed_secret_chars for ch in secret):
+        raise TelegramConfigurationError(
+            "TELEGRAM_WEBHOOK_SECRET must be at least 32 URL-safe ASCII characters"
+        )
+    _api_call(
+        "setWebhook",
+        {
+            "url": f"{public_url}/telegram/webhook",
+            "secret_token": secret,
+            "allowed_updates": ["message"],
+            "drop_pending_updates": False,
+        },
+    )
+    logger.info("Telegram webhook configured")
+    return True
+
+
+def _telegram_client_request(user_id: int):
+    """Build an internal request with a stable per-user address for abuse limits."""
+    import ipaddress
+    from starlette.requests import Request
+
+    digest = hashlib.sha256(str(user_id).encode("ascii")).digest()
+    address = ipaddress.IPv4Address(
+        (10 << 24) | (digest[0] << 16) | (digest[1] << 8) | digest[2]
+    )
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": "/telegram/internal",
+        "raw_path": b"/telegram/internal",
+        "query_string": b"",
+        "headers": [],
+        "client": (str(address), 0),
+        "server": ("localhost", 8000),
+    }
+    return Request(scope)
+
+
+def _format_short(result: dict[str, Any]) -> str:
+    lines = [
+        "Краткая проверка AutoCheck",
+        f"VIN: {result.get('vin') or 'не указан'}",
+        f"Госномер: {result.get('plate') or 'не указан'}",
+    ]
+    precheck = result.get("precheck")
+    if isinstance(precheck, dict):
+        for key, value in list(precheck.items())[:12]:
+            if value not in (None, "", [], {}):
+                lines.append(f"{key}: {str(value)[:180]}")
+    lines.append("Краткий отчёт бесплатный. Полный отчёт доступен после пополнения баланса.")
+    return "\n".join(lines)
+
+
+def _format_full(result: dict[str, Any]) -> str:
+    lines = [
+        "Полный отчёт AutoCheck получен.",
+        f"VIN: {result.get('vin') or 'не указан'}",
+        f"Госномер: {result.get('plate') or 'не указан'}",
+        "Списана 1 проверка с баланса.",
+    ]
+    report = result.get("report")
+    if isinstance(report, dict):
+        for key, value in list(report.items())[:18]:
+            if value not in (None, "", [], {}):
+                rendered = json.dumps(value, ensure_ascii=False, default=str)
+                lines.append(f"{key}: {rendered[:160]}")
+    lines.append("Для просмотра полного набора полей используйте приложение AutoCheck.")
+    return "\n".join(lines)
+
+
+def _handle_message(message: dict[str, Any], update_id: int) -> None:
+    chat = message.get("chat") or {}
+    sender = message.get("from") or {}
+    chat_id = chat.get("id")
+    user_id = sender.get("id")
+    text = message.get("text")
+    if not isinstance(chat_id, int) or not isinstance(user_id, int) or not isinstance(text, str):
+        return
+    if chat.get("type") != "private":
+        send_message(chat_id, "Для безопасности используйте AutoCheck в личном чате с ботом.")
+        return
+
+    command, _, argument = text.strip().partition(" ")
+    command = command.split("@", 1)[0].lower()
+
+    if command in {"/start", "/help"}:
+        account = get_or_create_telegram_account(
+            telegram_user_id=user_id,
+            username=sender.get("username"),
+            first_name=sender.get("first_name"),
+        )
+        send_message(
+            chat_id,
+            "Добро пожаловать в AutoCheck! Аккаунт создан и привязан к вашему Telegram.\n\n"
+            f"Ваш ID аккаунта: {account['account_id']}\n"
+            "/balance — баланс проверок\n"
+            "/short VIN — бесплатный краткий отчёт\n"
+            "/full VIN — полный отчёт за 1 проверку с баланса\n"
+            "/help — помощь",
+        )
+        return
+
+    account = get_telegram_account(telegram_user_id=user_id)
+    if account is None:
+        send_message(chat_id, "Сначала отправьте /start для создания аккаунта AutoCheck.")
+        return
+
+    if command == "/balance":
+        balance = get_wallet_balance(account_id=account["account_id"])
+        send_message(
+            chat_id,
+            "Баланс AutoCheck:\n"
+            f"Платные проверки: {balance['paid_checks']}\n"
+            f"Подарочные проверки: {balance['gift_checks']}\n"
+            f"Всего: {balance['total_checks']}",
+        )
+        return
+
+    if command in {"/short", "/check"}:
+        if not argument:
+            send_message(chat_id, "Укажите VIN: /short XXXXXXXXXXXXXXXXX")
+            return
+        try:
+            from .main import CarRequest, check_car
+        except ImportError:
+            from main import CarRequest, check_car
+        try:
+            car = CarRequest(vin=argument.strip().upper())
+            request = _telegram_client_request(user_id)
+            result = check_car(
+                car=car,
+                http_request=request,
+                idempotency_key=f"tg:{user_id}:{update_id}",
+            )
+            send_message(chat_id, _format_short(result))
+        except Exception as error:
+            detail = getattr(error, "detail", None) or "Не удалось выполнить проверку."
+            send_message(chat_id, f"Ошибка проверки: {str(detail)[:500]}")
+        return
+
+    if command == "/full":
+        if not argument:
+            send_message(chat_id, "Укажите VIN: /full XXXXXXXXXXXXXXXXX")
+            return
+        try:
+            from .main import CarRequest, check_car_full
+        except ImportError:
+            from main import CarRequest, check_car_full
+        try:
+            car = CarRequest(vin=argument.strip().upper())
+            request = _telegram_client_request(user_id)
+            result = check_car_full(
+                car=car,
+                http_request=request,
+                account=account,
+            )
+            send_message(chat_id, _format_full(result))
+        except Exception as error:
+            detail = getattr(error, "detail", None) or "Не удалось получить полный отчёт."
+            send_message(chat_id, f"Ошибка полного отчёта: {str(detail)[:500]}")
+        return
+
+    send_message(chat_id, "Неизвестная команда. Отправьте /help.")
+
+
+def process_update(update: dict[str, Any]) -> None:
+    update_id = update.get("update_id")
+    if not isinstance(update_id, int) or update_id < 0:
+        return
+    if not claim_telegram_update(update_id=update_id):
+        saved = get_telegram_update_response(update_id=update_id)
+        if saved is None:
+            raise RuntimeError("Telegram update is already claimed but has no saved reply")
+        send_message(saved["chat_id"], saved["response_text"])
+        return
+
+    token = _CURRENT_UPDATE_ID.set(update_id)
+    try:
+        message = update.get("message")
+        if isinstance(message, dict):
+            _handle_message(message, update_id)
+    finally:
+        _CURRENT_UPDATE_ID.reset(token)
