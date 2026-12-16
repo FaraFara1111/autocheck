@@ -1,5 +1,6 @@
 """Durable rate-limit, proxy-trust, and provider-budget tests."""
 import hashlib
+import json
 import multiprocessing
 import os
 import sqlite3
