@@ -608,8 +608,9 @@ def _reconcile_sidecar_results() -> None:
                     row["name"] for row in sidecar.execute("PRAGMA table_info(provider_results)")
                 }
                 if "actual_amount_minor" not in columns:
-                    sidecar.rollback()
-                    return
+                    sidecar.execute(
+                        "ALTER TABLE provider_results ADD COLUMN actual_amount_minor INTEGER"
+                    )
                 receipts = sidecar.execute(
                     "SELECT request_id, request_hash, response_json, actual_amount_minor FROM provider_results"
                 ).fetchall()
