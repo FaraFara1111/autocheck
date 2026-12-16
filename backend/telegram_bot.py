@@ -11,6 +11,7 @@ import logging
 import os
 import urllib.error
 import urllib.request
+import time
 from typing import Any
 
 try:
@@ -19,6 +20,8 @@ try:
         get_or_create_telegram_account,
         get_telegram_account,
         get_telegram_update_response,
+        get_telegram_delivery_progress,
+        save_telegram_delivery_progress,
         mark_telegram_update_ignored,
         save_telegram_update_response,
     )
@@ -30,6 +33,8 @@ except ImportError:
         get_or_create_telegram_account,
         get_telegram_account,
         get_telegram_update_response,
+        get_telegram_delivery_progress,
+        save_telegram_delivery_progress,
         mark_telegram_update_ignored,
         save_telegram_update_response,
     )
@@ -42,6 +47,12 @@ _CURRENT_UPDATE_ID: ContextVar[int | None] = ContextVar("telegram_update_id", de
 
 class TelegramConfigurationError(RuntimeError):
     pass
+
+
+class TelegramRetryAfter(RuntimeError):
+    def __init__(self, retry_after: int):
+        self.retry_after = max(1, retry_after)
+        super().__init__("Telegram rate limit exceeded")
 
 
 def _api_call(method: str, payload: dict[str, Any]) -> dict[str, Any]:
@@ -58,9 +69,21 @@ def _api_call(method: str, payload: dict[str, Any]) -> dict[str, Any]:
     try:
         with urllib.request.urlopen(request, timeout=15) as response:
             result = json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as error:
+        try:
+            payload = json.loads(error.read().decode("utf-8"))
+            retry_after = int(payload.get("parameters", {}).get("retry_after", 1))
+        except (ValueError, TypeError, AttributeError):
+            retry_after = 1
+        if error.code == 429:
+            raise TelegramRetryAfter(retry_after) from error
+        raise RuntimeError(f"Telegram API returned HTTP {error.code}") from error
     except (urllib.error.URLError, TimeoutError, ValueError) as error:
         raise RuntimeError(f"Telegram API request failed: {type(error).__name__}") from error
     if not isinstance(result, dict) or not result.get("ok"):
+        parameters = result.get("parameters", {}) if isinstance(result, dict) else {}
+        if result.get("error_code") == 429:
+            raise TelegramRetryAfter(int(parameters.get("retry_after", 1)))
         raise RuntimeError("Telegram API rejected the request")
     return result
 
@@ -76,8 +99,22 @@ def send_message(chat_id: int, text: str) -> None:
             response_text=text,
         )
     chunks = [text[i:i + 3900] for i in range(0, len(text), 3900)] or [""]
-    for chunk in chunks:
-        _api_call("sendMessage", {"chat_id": chat_id, "text": chunk})
+    delivered = get_telegram_delivery_progress(update_id=update_id) if update_id is not None else 0
+    for index in range(delivered, len(chunks)):
+        attempts = 0
+        while True:
+            try:
+                _api_call("sendMessage", {"chat_id": chat_id, "text": chunks[index]})
+                break
+            except TelegramRetryAfter as error:
+                attempts += 1
+                if attempts >= 5:
+                    raise
+                time.sleep(min(error.retry_after, 60))
+        if update_id is not None:
+            save_telegram_delivery_progress(update_id=update_id, delivered_chunks=index + 1)
+        if index + 1 < len(chunks):
+            time.sleep(0.1)
 
 
 def configure_webhook() -> bool:
@@ -286,12 +323,20 @@ def process_update(update: dict[str, Any]) -> None:
                 sender = message.get("from") or {}
                 user_id = sender.get("id")
                 account = get_telegram_account(telegram_user_id=user_id) if isinstance(user_id, int) else None
-                if command == "/full" and account is not None:
-                    purchase = get_charged_report(
-                        account_id=account["account_id"],
-                        idempotency_key=f"telegram:{user_id}:{update_id}",
-                    )
-                    if purchase and purchase.get("report_payload") is not None:
+                if command in {"/full", "/short", "/check"} and account is not None:
+                    can_recover = False
+                    if command == "/full":
+                        purchase = get_charged_report(
+                            account_id=account["account_id"],
+                            idempotency_key=f"telegram:{user_id}:{update_id}",
+                        )
+                        can_recover = bool(purchase and purchase.get("report_payload") is not None)
+                    else:
+                        # Re-entering check_car with the same deterministic key
+                        # returns its durable settled result; an uncertain or
+                        # in-flight reservation is rejected without another call.
+                        can_recover = True
+                    if can_recover:
                         token = _CURRENT_UPDATE_ID.set(update_id)
                         try:
                             _handle_message(message, update_id)
