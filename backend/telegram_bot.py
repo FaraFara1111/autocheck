@@ -19,6 +19,7 @@ try:
         get_or_create_telegram_account,
         get_telegram_account,
         get_telegram_update_response,
+        mark_telegram_update_ignored,
         save_telegram_update_response,
     )
     from .wallet import get_wallet_balance
@@ -62,17 +63,18 @@ def _api_call(method: str, payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def send_message(chat_id: int, text: str) -> None:
-    # Persist the reply before sending so a webhook retry can redeliver it
-    # without repeating a provider call or wallet debit.
-    message_text = text[:4000]
+    # Persist the complete logical reply before delivery. A failed send must
+    # never replace a successful report with a transport-error message.
     update_id = _CURRENT_UPDATE_ID.get()
     if update_id is not None:
         save_telegram_update_response(
             update_id=update_id,
             chat_id=chat_id,
-            response_text=message_text,
+            response_text=text,
         )
-    _api_call("sendMessage", {"chat_id": chat_id, "text": message_text})
+    chunks = [text[i:i + 3900] for i in range(0, len(text), 3900)] or [""]
+    for chunk in chunks:
+        _api_call("sendMessage", {"chat_id": chat_id, "text": chunk})
 
 
 def configure_webhook() -> bool:
@@ -156,11 +158,12 @@ def _format_full(result: dict[str, Any]) -> str:
     ]
     report = result.get("report")
     if isinstance(report, dict):
-        for key, value in list(report.items())[:18]:
+        for key, value in report.items():
             if value not in (None, "", [], {}):
                 rendered = json.dumps(value, ensure_ascii=False, default=str)
-                lines.append(f"{key}: {rendered[:160]}")
-    lines.append("Для просмотра полного набора полей используйте приложение AutoCheck.")
+                lines.append(f"{key}: {rendered}")
+    else:
+        lines.append(json.dumps(result, ensure_ascii=False, default=str))
     return "\n".join(lines)
 
 
@@ -228,10 +231,11 @@ def _handle_message(message: dict[str, Any], update_id: int) -> None:
                 http_request=request,
                 idempotency_key=f"tg:{user_id}:{update_id}",
             )
-            send_message(chat_id, _format_short(result))
         except Exception as error:
             detail = getattr(error, "detail", None) or "Не удалось выполнить проверку."
             send_message(chat_id, f"Ошибка проверки: {str(detail)[:500]}")
+            return
+        send_message(chat_id, _format_short(result))
         return
 
     if command == "/full":
@@ -249,11 +253,13 @@ def _handle_message(message: dict[str, Any], update_id: int) -> None:
                 car=car,
                 http_request=request,
                 account=account,
+                idempotency_key=f"telegram:{user_id}:{update_id}",
             )
-            send_message(chat_id, _format_full(result))
         except Exception as error:
             detail = getattr(error, "detail", None) or "Не удалось получить полный отчёт."
             send_message(chat_id, f"Ошибка полного отчёта: {str(detail)[:500]}")
+            return
+        send_message(chat_id, _format_full(result))
         return
 
     send_message(chat_id, "Неизвестная команда. Отправьте /help.")
@@ -267,6 +273,8 @@ def process_update(update: dict[str, Any]) -> None:
         saved = get_telegram_update_response(update_id=update_id)
         if saved is None:
             raise RuntimeError("Telegram update is already claimed but has no saved reply")
+        if saved.get("ignored"):
+            return
         send_message(saved["chat_id"], saved["response_text"])
         return
 
@@ -274,6 +282,9 @@ def process_update(update: dict[str, Any]) -> None:
     try:
         message = update.get("message")
         if isinstance(message, dict):
+            if not isinstance(message.get("text"), str):
+                mark_telegram_update_ignored(update_id=update_id)
+                return
             _handle_message(message, update_id)
     finally:
         _CURRENT_UPDATE_ID.reset(token)
