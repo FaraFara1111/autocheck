@@ -102,6 +102,21 @@ class TelegramBotStorageTests(unittest.TestCase):
             })
         self.assertFalse(api.call_args.args[1]["ok"])
 
+    def test_invoice_copy_does_not_misstate_ruble_price_for_stars(self):
+        with patch.dict(os.environ, {"TELEGRAM_FULL_REPORT_PRICE_STARS": "250"}):
+            with patch.object(telegram_bot, "_telegram_call") as api:
+                telegram_bot._send_full_invoice(
+                    telegram_user_id=12345,
+                    account_id="telegram:12345",
+                    chat_id=12345,
+                    vehicle_input="vin:WVWZZZ1JZXW000001",
+                )
+        invoice = api.call_args.args[1]
+        self.assertEqual(invoice["currency"], "XTR")
+        self.assertEqual(invoice["prices"][0]["amount"], 250)
+        self.assertIn("Telegram Stars", invoice["description"])
+        self.assertNotIn("180 ₽", invoice["description"])
+
     def test_failed_invoice_send_cleans_up_pending_order(self):
         with patch.dict(os.environ, {"TELEGRAM_FULL_REPORT_PRICE_STARS": "250"}):
             with patch.object(telegram_bot, "_telegram_call", side_effect=RuntimeError("Telegram unavailable")):
