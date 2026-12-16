@@ -357,6 +357,11 @@ def check_car(
             status_code=409,
             detail="Этот Idempotency-Key уже использован для другого автомобиля",
         ) from error
+    except AbuseControlStorageError as error:
+        raise HTTPException(
+            status_code=503,
+            detail="Хранилище результатов временно недоступно; запрос к поставщику заблокирован",
+        ) from error
     if cached_result is not None:
         # Replays are cheap for the provider, but still count toward public read throttling.
         enforce_rate_limit(http_request, action="short_report", limit=10, window_seconds=300)
