@@ -11,7 +11,7 @@ except ImportError:
     from wallet import _connect, initialize_wallet_storage
 
 
-def consume_check(*, account_id: str, idempotency_key: str, report_payload: dict[str, Any] | None = None) -> dict[str, Any]:
+def consume_check(*, account_id: str, idempotency_key: str, report_payload: dict[str, Any] | None = None, request_fingerprint: str | None = None) -> dict[str, Any]:
     """Consume one check, spending gift checks before paid checks.
 
     Call this only after a full report has been successfully obtained and
@@ -35,18 +35,21 @@ def consume_check(*, account_id: str, idempotency_key: str, report_payload: dict
                 source TEXT NOT NULL CHECK (source IN ('gift', 'paid')),
                 created_at TEXT NOT NULL,
                 report_json TEXT,
+                request_fingerprint TEXT,
                 PRIMARY KEY (account_id, idempotency_key)
             )
             """
         )
+        db.execute("BEGIN IMMEDIATE")
         columns = {row["name"] for row in db.execute("PRAGMA table_info(wallet_check_charges)")}
         if "report_json" not in columns:
             db.execute("ALTER TABLE wallet_check_charges ADD COLUMN report_json TEXT")
-        db.execute("BEGIN IMMEDIATE")
+        if "request_fingerprint" not in columns:
+            db.execute("ALTER TABLE wallet_check_charges ADD COLUMN request_fingerprint TEXT")
 
         previous = db.execute(
             """
-            SELECT source, report_json FROM wallet_check_charges
+            SELECT source, report_json, request_fingerprint FROM wallet_check_charges
             WHERE account_id = ? AND idempotency_key = ?
             """,
             (account_id, idempotency_key),
@@ -63,6 +66,10 @@ def consume_check(*, account_id: str, idempotency_key: str, report_payload: dict
             return {
                 "success": True,
                 "already_charged": True,
+                "idempotency_conflict": bool(
+                    previous["request_fingerprint"] and request_fingerprint
+                    and previous["request_fingerprint"] != request_fingerprint
+                ),
                 "charged_from": previous["source"],
                 "report_payload": json.loads(previous["report_json"]) if previous["report_json"] else None,
                 "balance": {
@@ -98,10 +105,10 @@ def consume_check(*, account_id: str, idempotency_key: str, report_payload: dict
         db.execute(
             """
             INSERT INTO wallet_check_charges
-                (account_id, idempotency_key, source, created_at, report_json)
-            VALUES (?, ?, ?, ?, ?)
+                (account_id, idempotency_key, source, created_at, report_json, request_fingerprint)
+            VALUES (?, ?, ?, ?, ?, ?)
             """,
-            (account_id, idempotency_key, source, now, json.dumps(report_payload, ensure_ascii=False) if report_payload is not None else None),
+            (account_id, idempotency_key, source, now, json.dumps(report_payload, ensure_ascii=False) if report_payload is not None else None, request_fingerprint),
         )
         db.execute(
             """
@@ -137,22 +144,41 @@ def consume_check(*, account_id: str, idempotency_key: str, report_payload: dict
     }
 
 
-def get_charged_report(*, account_id: str, idempotency_key: str) -> dict[str, Any] | None:
+def get_charged_report(*, account_id: str, idempotency_key: str, request_fingerprint: str | None = None) -> dict[str, Any] | None:
     """Return a report committed atomically with a wallet debit, if one exists."""
     initialize_wallet_storage()
     with _connect() as db:
+        db.execute(
+            """
+            CREATE TABLE IF NOT EXISTS wallet_check_charges (
+                account_id TEXT NOT NULL,
+                idempotency_key TEXT NOT NULL,
+                source TEXT NOT NULL CHECK (source IN ('gift', 'paid')),
+                created_at TEXT NOT NULL,
+                report_json TEXT,
+                request_fingerprint TEXT,
+                PRIMARY KEY (account_id, idempotency_key)
+            )
+            """
+        )
+        db.execute("BEGIN IMMEDIATE")
         columns = {row["name"] for row in db.execute("PRAGMA table_info(wallet_check_charges)")}
         if "report_json" not in columns:
-            return None
+            db.execute("ALTER TABLE wallet_check_charges ADD COLUMN report_json TEXT")
+        if "request_fingerprint" not in columns:
+            db.execute("ALTER TABLE wallet_check_charges ADD COLUMN request_fingerprint TEXT")
         row = db.execute(
             """
-            SELECT report_json FROM wallet_check_charges
+            SELECT report_json, request_fingerprint FROM wallet_check_charges
             WHERE account_id = ? AND idempotency_key = ?
             """,
             (account_id, idempotency_key),
         ).fetchone()
+        db.commit()
     if row is None:
         return None
+    if row["request_fingerprint"] and request_fingerprint and row["request_fingerprint"] != request_fingerprint:
+        return {"charged": True, "idempotency_conflict": True, "report_payload": None}
     if not row["report_json"]:
         return {"charged": True, "report_payload": None}
     return {"charged": True, "report_payload": json.loads(row["report_json"])}
