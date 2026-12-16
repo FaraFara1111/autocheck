@@ -70,6 +70,7 @@ class TelegramAccountTests(unittest.TestCase):
 
     def test_full_report_is_persisted_atomically_with_wallet_charge(self):
         account_id = "telegram-purchase-test"
+        wallet.initialize_wallet_storage()
         with wallet._connect() as db:
             db.execute(
                 "INSERT INTO wallets (account_id, paid_checks, gift_checks, updated_at) VALUES (?, 1, 0, 'now')",
