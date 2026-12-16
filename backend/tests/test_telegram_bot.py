@@ -16,7 +16,7 @@ try:
         register_account,
     )
     from backend.telegram_bot import process_update, send_message, TelegramRetryAfter, _CURRENT_UPDATE_ID
-    from backend.wallet_charges import consume_check, get_charged_report
+    from backend.wallet_charges import claim_full_report_attempt, consume_check, get_charged_report
 except ImportError:
     import main
     import wallet
@@ -28,7 +28,7 @@ except ImportError:
         register_account,
     )
     from telegram_bot import process_update, send_message, TelegramRetryAfter, _CURRENT_UPDATE_ID
-    from wallet_charges import consume_check, get_charged_report
+    from wallet_charges import claim_full_report_attempt, consume_check, get_charged_report
 
 
 class TelegramAccountTests(unittest.TestCase):
@@ -69,6 +69,27 @@ class TelegramAccountTests(unittest.TestCase):
     def test_update_claim_is_idempotent(self):
         self.assertTrue(claim_telegram_update(update_id=987654))
         self.assertFalse(claim_telegram_update(update_id=987654))
+
+    def test_full_report_provider_attempt_has_one_atomic_owner(self):
+        account_id = "telegram-attempt-owner"
+        first = claim_full_report_attempt(
+            account_id=account_id,
+            idempotency_key="same-key",
+            request_fingerprint="vehicle-a",
+        )
+        duplicate = claim_full_report_attempt(
+            account_id=account_id,
+            idempotency_key="same-key",
+            request_fingerprint="vehicle-a",
+        )
+        conflict = claim_full_report_attempt(
+            account_id=account_id,
+            idempotency_key="same-key",
+            request_fingerprint="vehicle-b",
+        )
+        self.assertEqual(first, "claimed")
+        self.assertEqual(duplicate, "in_progress")
+        self.assertEqual(conflict, "conflict")
 
     def test_full_report_is_persisted_atomically_with_wallet_charge(self):
         account_id = "telegram-purchase-test"
