@@ -730,7 +730,7 @@ class ShortCheckBudgetRouteTests(unittest.TestCase):
             },
         ), patch.object(main, "get_provider", return_value=provider), patch.object(
             main, "decode_vin_with_nhtsa", return_value=None
-        ):
+        ), patch.object(abuse_controls.time, "time", return_value=1_800_000_000):
             first = main.check_car(
                 main.CarRequest(vin=VIN), self.request,
                 idempotency_key="rate-limited-replay",
