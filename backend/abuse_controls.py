@@ -55,6 +55,12 @@ def _ensure_storage(db) -> None:
     )
     db.execute(
         """
+        CREATE INDEX IF NOT EXISTS idx_request_rate_limits_window_start
+        ON request_rate_limits(window_start)
+        """
+    )
+    db.execute(
+        """
         CREATE TABLE IF NOT EXISTS provider_spend_reservations (
             request_id TEXT PRIMARY KEY,
             spend_day TEXT NOT NULL,
