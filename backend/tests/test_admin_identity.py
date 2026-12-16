@@ -39,14 +39,14 @@ class AdminIdentityTests(unittest.TestCase):
             )
             account = resolve_session(registration["access_token"])
 
-        self.assertIsNotNone(account)
-        self.assertNotEqual(registration["account_id"], "trusted-owner-id")
-        self.assertFalse(is_admin_account(account))
-        with self.assertRaises(main.HTTPException) as error:
-            main.require_admin(account=account)
-        self.assertEqual(error.exception.status_code, 403)
-        with patch.object(main, "get_wallet_balance", return_value={}):
-            self.assertFalse(main.me(account=account)["is_admin"])
+            self.assertIsNotNone(account)
+            self.assertNotEqual(registration["account_id"], "trusted-owner-id")
+            self.assertFalse(is_admin_account(account))
+            with self.assertRaises(main.HTTPException) as error:
+                main.require_admin(account=account)
+            self.assertEqual(error.exception.status_code, 403)
+            with patch.object(main, "get_wallet_balance", return_value={}):
+                self.assertFalse(main.me(account=account)["is_admin"])
 
     def test_only_the_configured_account_id_is_admin(self):
         with patch.dict(
