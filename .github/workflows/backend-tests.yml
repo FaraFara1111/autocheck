@@ -4,6 +4,7 @@ on:
   pull_request:
     branches:
       - main
+      - fix/short-check-abuse-controls
     types:
       - opened
       - synchronize

@@ -56,7 +56,10 @@ class ApiPointProvider(VehicleReportProvider):
         )
         try:
             with urlopen(request, timeout=self.timeout) as response:
-                raw = response.read().decode("utf-8")
+                try:
+                    raw = response.read().decode("utf-8")
+                except UnicodeDecodeError as error:
+                    raise ProviderError("ApiPoint вернул ответ в некорректной кодировке") from error
         except HTTPError as error:
             raise ProviderError(f"ApiPoint вернул HTTP {error.code}") from error
         except (URLError, TimeoutError) as error:
@@ -81,14 +84,20 @@ class ApiPointProvider(VehicleReportProvider):
             raise ProviderError(source_result.get("message") or f"ApiPoint вернул ошибку источника {source}")
         return source_result
 
-    def get_precheck(self, *, vin: str | None = None, plate: str | None = None) -> dict[str, Any]:
-        """Run ApiPoint's paid 2.10 RUB preliminary check by VIN or plate."""
+    @staticmethod
+    def validate_precheck_input(*, vin: str | None = None, plate: str | None = None) -> tuple[str, str]:
+        """Validate and normalize input without making a billable provider call."""
         normalized_vin = (vin or "").strip().upper()
-        normalized_plate = (plate or "").replace(" ", "").replace("-", "").upper()
+        normalized_plate = re.sub(r"\s+", "", (plate or "")).replace("-", "").upper()
         if normalized_vin and not VIN_PATTERN.fullmatch(normalized_vin):
             raise ValueError("Некорректный VIN")
         if not normalized_vin and not PLATE_PATTERN.fullmatch(normalized_plate):
             raise ValueError("Укажите корректный VIN или российский госномер")
+        return normalized_vin, normalized_plate
+
+    def get_precheck(self, *, vin: str | None = None, plate: str | None = None) -> dict[str, Any]:
+        """Run ApiPoint's paid 2.10 RUB preliminary check by VIN or plate."""
+        normalized_vin, normalized_plate = self.validate_precheck_input(vin=vin, plate=plate)
 
         payload: dict[str, Any] = {"sources": "reportnewcheck"}
         if normalized_vin:
