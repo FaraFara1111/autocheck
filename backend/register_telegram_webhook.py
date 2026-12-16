@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from urllib.error import URLError
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
@@ -37,8 +38,8 @@ def register_webhook() -> dict:
         raise RuntimeError(
             "TELEGRAM_WEBHOOK_URL must be an HTTPS URL ending in /telegram/webhook"
         )
-    if not 1 <= len(secret) <= 256:
-        raise RuntimeError("TELEGRAM_WEBHOOK_SECRET must contain 1 to 256 characters")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,256}", secret):
+        raise RuntimeError("TELEGRAM_WEBHOOK_SECRET must use 1 to 256 letters, digits, underscores or hyphens")
 
     payload = json.dumps({
         "url": webhook_url,
