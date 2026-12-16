@@ -1,12 +1,15 @@
 """Durable rate-limit, proxy-trust, and provider-budget tests."""
+import hashlib
 import multiprocessing
 import os
+import sqlite3
 import subprocess
 import sys
 import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
+from threading import Event, Thread
 from unittest.mock import patch
 
 try:
@@ -28,7 +31,7 @@ except ImportError:
 VIN = "Y4K8844WXKB001247"
 
 
-def _process_limiter_worker(db_path, barrier, results):
+def _process_limiter_worker(db_path, barrier, results, now):
     try:
         try:
             from backend import abuse_controls as controls
@@ -45,6 +48,7 @@ def _process_limiter_worker(db_path, barrier, results):
                     client_ip="192.0.2.10/32",
                     limit=7,
                     window_seconds=300,
+                    now=now,
                 )
                 results.put(1)
             except controls.RateLimitExceeded:
@@ -127,10 +131,11 @@ raise SystemExit(1)
         context = multiprocessing.get_context("fork")
         barrier = context.Barrier(4)
         results = context.Queue()
+        fixed_now = 1_800_000_000
         processes = [
             context.Process(
                 target=_process_limiter_worker,
-                args=(str(wallet.DB_PATH), barrier, results),
+                args=(str(wallet.DB_PATH), barrier, results, fixed_now),
             )
             for _ in range(4)
         ]
@@ -214,6 +219,7 @@ raise SystemExit(1)
         import threading
 
         barrier = threading.Barrier(8)
+        fixed_now = datetime(2026, 12, 16, 12, tzinfo=timezone.utc)
 
         def reserve(index):
             barrier.wait(timeout=5)
@@ -223,6 +229,7 @@ raise SystemExit(1)
                     amount_minor=210,
                     daily_cap_minor=420,
                     total_cap_minor=10_000,
+                    now=fixed_now,
                 )
                 return True
             except ProviderBudgetExceeded:
@@ -247,6 +254,41 @@ raise SystemExit(1)
                 total_cap_minor=210,
             )
 
+    def test_rate_limited_public_request_does_not_acquire_write_lock(self):
+        abuse_controls.check_rate_limit(
+            action="read-only-rejection",
+            client_ip="192.0.2.90/32",
+            limit=1,
+            window_seconds=300,
+            now=1_800_000_000,
+        )
+
+        class RecordingConnection:
+            def __init__(self):
+                self.statements = []
+
+            def execute(self, statement, params=()):
+                self.statements.append(statement.strip().upper())
+                with wallet._connect() as db:
+                    return db.execute(statement, params)
+
+        recording = RecordingConnection()
+        with patch.object(
+            abuse_controls,
+            "_database_call",
+            side_effect=lambda callback: callback(recording),
+        ):
+            with self.assertRaises(RateLimitExceeded):
+                abuse_controls.check_rate_limit(
+                    action="read-only-rejection",
+                    client_ip="192.0.2.90/32",
+                    limit=1,
+                    window_seconds=300,
+                    now=1_800_000_001,
+                )
+        self.assertFalse(any(statement.startswith("BEGIN IMMEDIATE") for statement in recording.statements))
+        self.assertFalse(any(statement.startswith(("DELETE", "UPDATE")) for statement in recording.statements))
+
     def test_store_failure_fails_closed_before_short_provider_call(self):
         broken_path = Path(self.temp_dir.name) / "not-a-database"
         broken_path.mkdir()
@@ -260,7 +302,11 @@ raise SystemExit(1)
         })
         with patch.object(main, "get_provider") as get_provider:
             with self.assertRaises(main.HTTPException) as error:
-                main.check_car(main.CarRequest(vin=VIN), request)
+                main.check_car(
+                    main.CarRequest(vin=VIN),
+                    request,
+                    idempotency_key="storage-failure",
+                )
         self.assertEqual(error.exception.status_code, 503)
         get_provider.assert_not_called()
 
@@ -304,6 +350,9 @@ class ShortCheckBudgetRouteTests(unittest.TestCase):
             def __init__(self):
                 self.calls = 0
 
+            def status(self):
+                return {"ready": True}
+
             def get_precheck(self, *, vin=None, plate=None):
                 self.calls += 1
                 return {
@@ -324,7 +373,11 @@ class ShortCheckBudgetRouteTests(unittest.TestCase):
         ), patch.object(main, "get_provider", return_value=provider), patch.object(
             main, "decode_vin_with_nhtsa", return_value=None
         ):
-            first = main.check_car(main.CarRequest(vin=VIN), self.request)
+            first = main.check_car(
+                main.CarRequest(vin=VIN),
+                self.request,
+                idempotency_key="budget-first",
+            )
             self.assertEqual(first["status"], "short")
             second_request = main.Request({
                 "type": "http",
@@ -334,10 +387,26 @@ class ShortCheckBudgetRouteTests(unittest.TestCase):
                 "client": ("192.0.2.31", 1234),
             })
             with self.assertRaises(main.HTTPException) as error:
-                main.check_car(main.CarRequest(vin=VIN), second_request)
+                main.check_car(
+                    main.CarRequest(vin=VIN),
+                    second_request,
+                    idempotency_key="budget-second",
+                )
 
         self.assertEqual(error.exception.status_code, 429)
         self.assertEqual(provider.calls, 1)
+        with wallet._connect() as db:
+            rejected_client_hash = hashlib.sha256(
+                b"192.0.2.31/32"
+            ).hexdigest()
+            rejected_rate_count = db.execute(
+                """
+                SELECT request_count FROM request_rate_limits
+                WHERE action = 'short_report' AND client_hash = ?
+                """,
+                (rejected_client_hash,),
+            ).fetchone()
+        self.assertIsNone(rejected_rate_count)
         self.assertEqual(
             wallet.get_wallet_balance(account_id="free-short-report-user")["total_checks"],
             0,
@@ -346,6 +415,9 @@ class ShortCheckBudgetRouteTests(unittest.TestCase):
     def test_supplier_error_keeps_reservation_and_blocks_further_spend(self):
         class FailingProvider:
             calls = 0
+
+            def status(self):
+                return {"ready": True}
 
             def get_precheck(self, *, vin=None, plate=None):
                 self.calls += 1
@@ -368,13 +440,239 @@ class ShortCheckBudgetRouteTests(unittest.TestCase):
             },
         ), patch.object(main, "get_provider", return_value=provider):
             with self.assertRaises(main.HTTPException) as provider_error:
-                main.check_car(main.CarRequest(vin=VIN), self.request)
+                main.check_car(
+                    main.CarRequest(vin=VIN),
+                    self.request,
+                    idempotency_key="supplier-error",
+                )
             with self.assertRaises(main.HTTPException) as budget_error:
-                main.check_car(main.CarRequest(vin=VIN), second_request)
+                main.check_car(
+                    main.CarRequest(vin=VIN),
+                    second_request,
+                    idempotency_key="supplier-error-second",
+                )
 
         self.assertEqual(provider_error.exception.status_code, 502)
         self.assertEqual(budget_error.exception.status_code, 429)
         self.assertEqual(provider.calls, 1)
+
+    def test_unicode_decode_error_keeps_provider_budget_reserved(self):
+        from backend.providers.apipoint import ApiPointProvider
+
+        class InvalidEncodingResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def read(self):
+                return b"\xff"
+
+        provider = ApiPointProvider()
+        provider.api_key = "test-only-token"
+        second_request = main.Request({
+            "type": "http",
+            "method": "POST",
+            "path": "/check-car",
+            "headers": [],
+            "client": ("192.0.2.31", 1234),
+        })
+        with patch.dict(
+            "os.environ",
+            {
+                "AUTOCHECK_SHORT_CHECK_COST_RUB": "2.10",
+                "AUTOCHECK_PROVIDER_DAILY_BUDGET_RUB": "2.10",
+                "AUTOCHECK_PROVIDER_TOTAL_BUDGET_RUB": "2.10",
+            },
+        ), patch.object(main, "get_provider", return_value=provider), patch(
+            "backend.providers.apipoint.urlopen", return_value=InvalidEncodingResponse()
+        ):
+            with self.assertRaises(main.HTTPException) as provider_error:
+                main.check_car(
+                    main.CarRequest(vin=VIN),
+                    self.request,
+                    idempotency_key="unicode-failure",
+                )
+            with self.assertRaises(main.HTTPException) as budget_error:
+                main.check_car(
+                    main.CarRequest(vin=VIN),
+                    second_request,
+                    idempotency_key="second-after-unicode-failure",
+                )
+        self.assertEqual(provider_error.exception.status_code, 502)
+        self.assertEqual(budget_error.exception.status_code, 429)
+
+    def test_saved_report_replays_after_primary_sqlite_failure(self):
+        class FakeProvider:
+            calls = 0
+
+            def status(self):
+                return {"ready": True}
+
+            def get_precheck(self, *, vin=None, plate=None):
+                self.calls += 1
+                fail_primary["value"] = True
+                return {
+                    "provider": "apipoint",
+                    "vin": vin,
+                    "price": "2.10",
+                    "data": {"vin": vin, "vehicle": {"make": "Test"}},
+                }
+
+        provider = FakeProvider()
+        primary_path = str(wallet.DB_PATH)
+        fail_primary = {"value": False}
+        original_connection = abuse_controls._control_connection
+
+        def fail_primary_after_provider(path=None):
+            if fail_primary["value"] and str(path or wallet.DB_PATH) == primary_path:
+                raise sqlite3.OperationalError("simulated transient primary database outage")
+            return original_connection(path)
+
+        with patch.dict(
+            "os.environ",
+            {
+                "AUTOCHECK_SHORT_CHECK_COST_RUB": "2.10",
+                "AUTOCHECK_PROVIDER_DAILY_BUDGET_RUB": "10.00",
+                "AUTOCHECK_PROVIDER_TOTAL_BUDGET_RUB": "10.00",
+            },
+        ), patch.object(main, "get_provider", return_value=provider), patch.object(
+            main, "decode_vin_with_nhtsa", return_value=None
+        ), patch.object(
+            abuse_controls,
+            "_control_connection",
+            side_effect=fail_primary_after_provider,
+        ):
+            first = main.check_car(
+                main.CarRequest(vin=VIN),
+                self.request,
+                idempotency_key="replay-after-db-failure",
+            )
+            replay = main.check_car(
+                main.CarRequest(vin=VIN),
+                self.request,
+                idempotency_key="replay-after-db-failure",
+            )
+
+        self.assertEqual(replay, first)
+        self.assertEqual(provider.calls, 1)
+
+    def test_idempotency_key_replays_only_matching_vehicle_request(self):
+        class FakeProvider:
+            calls = 0
+
+            def status(self):
+                return {"ready": True}
+
+            def get_precheck(self, *, vin=None, plate=None):
+                self.calls += 1
+                return {
+                    "provider": "apipoint",
+                    "vin": vin,
+                    "price": "2.10",
+                    "data": {"vin": vin},
+                }
+
+        provider = FakeProvider()
+        other_vin = "1HGCM82633A004352"
+        with patch.dict(
+            "os.environ",
+            {
+                "AUTOCHECK_SHORT_CHECK_COST_RUB": "2.10",
+                "AUTOCHECK_PROVIDER_DAILY_BUDGET_RUB": "10.00",
+                "AUTOCHECK_PROVIDER_TOTAL_BUDGET_RUB": "10.00",
+            },
+        ), patch.object(main, "get_provider", return_value=provider), patch.object(
+            main, "decode_vin_with_nhtsa", return_value=None
+        ):
+            first = main.check_car(
+                main.CarRequest(vin=VIN),
+                self.request,
+                idempotency_key="short-report-purchase-one",
+            )
+            replay = main.check_car(
+                main.CarRequest(vin=VIN),
+                self.request,
+                idempotency_key="short-report-purchase-one",
+            )
+            with self.assertRaises(main.HTTPException) as conflict:
+                main.check_car(
+                    main.CarRequest(vin=other_vin),
+                    self.request,
+                    idempotency_key="short-report-purchase-one",
+                )
+            second_purchase = main.check_car(
+                main.CarRequest(vin=other_vin),
+                self.request,
+                idempotency_key="short-report-purchase-two",
+            )
+
+        self.assertEqual(first, replay)
+        self.assertEqual(conflict.exception.status_code, 409)
+        self.assertEqual(second_purchase["vin"], other_vin)
+        self.assertEqual(provider.calls, 2)
+
+    def test_parallel_replay_key_only_calls_provider_once(self):
+        provider_started = Event()
+        allow_provider_to_finish = Event()
+
+        class FakeProvider:
+            calls = 0
+
+            def status(self):
+                return {"ready": True}
+
+            def get_precheck(self, *, vin=None, plate=None):
+                self.calls += 1
+                provider_started.set()
+                if not allow_provider_to_finish.wait(timeout=5):
+                    raise TimeoutError("test provider was not released")
+                return {
+                    "provider": "apipoint",
+                    "vin": vin,
+                    "price": "2.10",
+                    "data": {"vin": vin},
+                }
+
+        provider = FakeProvider()
+        response_holder = {}
+
+        def first_request():
+            response_holder["response"] = main.check_car(
+                main.CarRequest(vin=VIN),
+                self.request,
+                idempotency_key="parallel-short-report",
+            )
+
+        with patch.dict(
+            "os.environ",
+            {
+                "AUTOCHECK_SHORT_CHECK_COST_RUB": "2.10",
+                "AUTOCHECK_PROVIDER_DAILY_BUDGET_RUB": "10.00",
+                "AUTOCHECK_PROVIDER_TOTAL_BUDGET_RUB": "10.00",
+            },
+        ), patch.object(main, "get_provider", return_value=provider), patch.object(
+            main, "decode_vin_with_nhtsa", return_value=None
+        ):
+            request_thread = Thread(target=first_request)
+            request_thread.start()
+            self.assertTrue(provider_started.wait(timeout=3))
+            try:
+                with self.assertRaises(main.HTTPException) as error:
+                    main.check_car(
+                        main.CarRequest(vin=VIN),
+                        self.request,
+                        idempotency_key="parallel-short-report",
+                    )
+            finally:
+                allow_provider_to_finish.set()
+                request_thread.join(timeout=5)
+
+        self.assertEqual(error.exception.status_code, 409)
+        self.assertFalse(request_thread.is_alive())
+        self.assertEqual(provider.calls, 1)
+        self.assertEqual(response_holder["response"]["status"], "short")
 
 
 if __name__ == "__main__":

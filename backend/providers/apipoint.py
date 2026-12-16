@@ -56,7 +56,10 @@ class ApiPointProvider(VehicleReportProvider):
         )
         try:
             with urlopen(request, timeout=self.timeout) as response:
-                raw = response.read().decode("utf-8")
+                try:
+                    raw = response.read().decode("utf-8")
+                except UnicodeDecodeError as error:
+                    raise ProviderError("ApiPoint вернул ответ в некорректной кодировке") from error
         except HTTPError as error:
             raise ProviderError(f"ApiPoint вернул HTTP {error.code}") from error
         except (URLError, TimeoutError) as error:

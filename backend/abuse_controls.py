@@ -5,14 +5,19 @@ import hashlib
 import ipaddress
 import os
 import sqlite3
+import threading
 import time
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_CEILING
 
 try:
-    from .wallet import _connect
+    from . import wallet
 except ImportError:
-    from wallet import _connect
+    import wallet
+
+_READY_DATABASES: set[str] = set()
+_READY_LOCK = threading.Lock()
 
 
 class AbuseControlStorageError(Exception):
@@ -28,8 +33,16 @@ class ProviderBudgetExceeded(Exception):
     pass
 
 
+class ProviderRequestConflict(Exception):
+    pass
+
+
+class ProviderRequestInProgress(Exception):
+    pass
+
+
 def _ensure_storage(db) -> None:
-    db.executescript(
+    db.execute(
         """
         CREATE TABLE IF NOT EXISTS request_rate_limits (
             action TEXT NOT NULL,
@@ -37,27 +50,67 @@ def _ensure_storage(db) -> None:
             window_start INTEGER NOT NULL,
             request_count INTEGER NOT NULL,
             PRIMARY KEY (action, client_hash, window_start)
-        );
-
+        )
+        """
+    )
+    db.execute(
+        """
         CREATE TABLE IF NOT EXISTS provider_spend_reservations (
             request_id TEXT PRIMARY KEY,
             spend_day TEXT NOT NULL,
             amount_minor INTEGER NOT NULL CHECK (amount_minor >= 0),
             status TEXT NOT NULL CHECK (status IN ('reserved', 'settled')),
+            request_hash TEXT,
+            response_json TEXT,
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL
-        );
-
+        )
+        """
+    )
+    columns = {
+        row["name"]
+        for row in db.execute("PRAGMA table_info(provider_spend_reservations)")
+    }
+    if "request_hash" not in columns:
+        db.execute("ALTER TABLE provider_spend_reservations ADD COLUMN request_hash TEXT")
+    if "response_json" not in columns:
+        db.execute("ALTER TABLE provider_spend_reservations ADD COLUMN response_json TEXT")
+    db.execute(
+        """
         CREATE INDEX IF NOT EXISTS idx_provider_spend_day
-            ON provider_spend_reservations(spend_day);
+        ON provider_spend_reservations(spend_day)
         """
     )
 
 
+def _control_connection(path: str | None = None):
+    database_path = str(path or wallet.DB_PATH)
+    if database_path != ":memory:":
+        wallet.DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    db = sqlite3.connect(database_path, timeout=1, isolation_level=None)
+    db.row_factory = sqlite3.Row
+    db.execute("PRAGMA busy_timeout = 1000")
+    return db
+
+
+@contextmanager
+def _opened_control_connection(path: str | None = None):
+    db = _control_connection(path)
+    try:
+        yield db
+    finally:
+        db.close()
+
+
 def _database_call(callback):
     try:
-        with _connect() as db:
-            _ensure_storage(db)
+        database_path = str(wallet.DB_PATH)
+        with _opened_control_connection(database_path) as db:
+            if database_path not in _READY_DATABASES:
+                with _READY_LOCK:
+                    if database_path not in _READY_DATABASES:
+                        _ensure_storage(db)
+                        _READY_DATABASES.add(database_path)
             return callback(db)
     except (sqlite3.Error, OSError) as error:
         raise AbuseControlStorageError(
@@ -81,11 +134,6 @@ def check_rate_limit(
     client_hash = hashlib.sha256(client_ip.encode("utf-8")).hexdigest()
 
     def update(db) -> None:
-        db.execute("BEGIN IMMEDIATE")
-        db.execute(
-            "DELETE FROM request_rate_limits WHERE window_start < ?",
-            (window_start - 7 * 24 * 60 * 60,),
-        )
         row = db.execute(
             """
             SELECT request_count FROM request_rate_limits
@@ -94,8 +142,22 @@ def check_rate_limit(
             (action, client_hash, window_start),
         ).fetchone()
         if row is not None and row["request_count"] >= limit:
-            db.rollback()
             raise RateLimitExceeded(window_start + window_seconds - current_time)
+
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute(
+            """
+            SELECT request_count FROM request_rate_limits
+            WHERE action = ? AND client_hash = ? AND window_start = ?
+            """,
+            (action, client_hash, window_start),
+        ).fetchone()
+        if row is not None and row["request_count"] >= limit:
+            raise RateLimitExceeded(window_start + window_seconds - current_time)
+        db.execute(
+            "DELETE FROM request_rate_limits WHERE window_start < ?",
+            (window_start - 7 * 24 * 60 * 60,),
+        )
         if row is None:
             db.execute(
                 """
@@ -112,6 +174,11 @@ def check_rate_limit(
                 WHERE action = ? AND client_hash = ? AND window_start = ?
                 """,
                 (action, client_hash, window_start),
+            )
+        if window_start % (24 * 60 * 60) < window_seconds:
+            db.execute(
+                "DELETE FROM request_rate_limits WHERE window_start < ?",
+                (window_start - 7 * 24 * 60 * 60,),
             )
         db.commit()
 
@@ -149,14 +216,45 @@ def configured_budget() -> tuple[int, int, int]:
     return unit_cost, daily_cap, total_cap
 
 
+def ensure_provider_budget_available(
+    *,
+    amount_minor: int,
+    daily_cap_minor: int,
+    total_cap_minor: int,
+    now: datetime | None = None,
+) -> None:
+    """Reject exhausted budgets with a read-only check before rate-limit writes."""
+    if min(amount_minor, daily_cap_minor, total_cap_minor) <= 0:
+        raise ValueError("Provider spend settings must be positive")
+    current = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    day = current.date().isoformat()
+
+    def check(db) -> None:
+        daily = db.execute(
+            """
+            SELECT COALESCE(SUM(amount_minor), 0) AS total
+            FROM provider_spend_reservations WHERE spend_day = ?
+            """,
+            (day,),
+        ).fetchone()["total"]
+        lifetime = db.execute(
+            "SELECT COALESCE(SUM(amount_minor), 0) AS total FROM provider_spend_reservations"
+        ).fetchone()["total"]
+        if daily + amount_minor > daily_cap_minor or lifetime + amount_minor > total_cap_minor:
+            raise ProviderBudgetExceeded
+
+    _database_call(check)
+
+
 def reserve_provider_spend(
     *,
     request_id: str,
     amount_minor: int,
     daily_cap_minor: int,
     total_cap_minor: int,
+    request_hash: str | None = None,
     now: datetime | None = None,
-) -> None:
+) -> dict[str, object]:
     """Atomically reserve budget; reservations count as spend until safely settled."""
     if min(amount_minor, daily_cap_minor, total_cap_minor) <= 0:
         raise ValueError("Provider spend settings must be positive")
@@ -166,7 +264,48 @@ def reserve_provider_spend(
     timestamp = current.isoformat()
 
     def reserve(db) -> None:
+        previous = db.execute(
+            """
+            SELECT request_hash, response_json FROM provider_spend_reservations
+            WHERE request_id = ?
+            """,
+            (request_id,),
+        ).fetchone()
+        if previous is not None:
+            if request_hash is not None and previous["request_hash"] != request_hash:
+                raise ProviderRequestConflict
+            if previous["response_json"]:
+                return {"status": "completed", "response": _decode_json(previous["response_json"])}
+            raise ProviderRequestInProgress
+
+        daily = db.execute(
+            """
+            SELECT COALESCE(SUM(amount_minor), 0) AS total
+            FROM provider_spend_reservations WHERE spend_day = ?
+            """,
+            (day,),
+        ).fetchone()["total"]
+        lifetime = db.execute(
+            "SELECT COALESCE(SUM(amount_minor), 0) AS total FROM provider_spend_reservations"
+        ).fetchone()["total"]
+        if daily + amount_minor > daily_cap_minor or lifetime + amount_minor > total_cap_minor:
+            raise ProviderBudgetExceeded
+
         db.execute("BEGIN IMMEDIATE")
+        previous = db.execute(
+            """
+            SELECT request_hash, response_json FROM provider_spend_reservations
+            WHERE request_id = ?
+            """,
+            (request_id,),
+        ).fetchone()
+        if previous is not None:
+            db.rollback()
+            if request_hash is not None and previous["request_hash"] != request_hash:
+                raise ProviderRequestConflict
+            if previous["response_json"]:
+                return {"status": "completed", "response": _decode_json(previous["response_json"])}
+            raise ProviderRequestInProgress
         daily = db.execute(
             """
             SELECT COALESCE(SUM(amount_minor), 0) AS total
@@ -183,57 +322,83 @@ def reserve_provider_spend(
         db.execute(
             """
             INSERT INTO provider_spend_reservations
-                (request_id, spend_day, amount_minor, status, created_at, updated_at)
-            VALUES (?, ?, ?, 'reserved', ?, ?)
+                (request_id, spend_day, amount_minor, status, request_hash, created_at, updated_at)
+            VALUES (?, ?, ?, 'reserved', ?, ?, ?)
             """,
-            (request_id, day, amount_minor, timestamp, timestamp),
+            (request_id, day, amount_minor, request_hash, timestamp, timestamp),
         )
         db.commit()
+        return {"status": "reserved"}
 
-    _database_call(reserve)
+    return _database_call(reserve)
 
 
-def settle_provider_spend(*, request_id: str, actual_amount_minor: int | None) -> None:
-    """Settle a reservation, never decreasing it below its conservative estimate."""
+def _decode_json(payload: str) -> dict:
+    import json
+    return json.loads(payload)
+
+
+def settle_provider_spend(
+    *,
+    request_id: str,
+    request_hash: str | None = None,
+    actual_amount_minor: int | None,
+    response: dict | None = None,
+) -> dict[str, object] | None:
+    """Settle spend and persist its result atomically, falling back to a sidecar journal."""
     if actual_amount_minor is not None and actual_amount_minor < 0:
         actual_amount_minor = None
     timestamp = datetime.now(timezone.utc).isoformat()
 
-    def settle(db) -> None:
+    def settle(db) -> dict[str, object] | None:
         db.execute("BEGIN IMMEDIATE")
         row = db.execute(
             """
-            SELECT amount_minor FROM provider_spend_reservations
-            WHERE request_id = ? AND status = 'reserved'
+            SELECT amount_minor, response_json FROM provider_spend_reservations
+            WHERE request_id = ?
             """,
             (request_id,),
         ).fetchone()
-        if row is not None:
-            amount = max(row["amount_minor"], actual_amount_minor or 0)
-            db.execute(
-                """
-                UPDATE provider_spend_reservations
-                SET amount_minor = ?, status = 'settled', updated_at = ?
-                WHERE request_id = ? AND status = 'reserved'
-                """,
-                (amount, timestamp, request_id),
-            )
-        db.commit()
-
-    _database_call(settle)
-
-
-def release_provider_spend(*, request_id: str) -> None:
-    """Release a reservation only when no provider request was made."""
-    def release(db) -> None:
-        db.execute("BEGIN IMMEDIATE")
+        if row is None:
+            db.rollback()
+            raise AbuseControlStorageError("Резерв расхода не найден")
+        if row["response_json"]:
+            db.commit()
+            return {"status": "completed", "response": _decode_json(row["response_json"])}
+        amount = max(row["amount_minor"], actual_amount_minor or 0)
         db.execute(
-            "DELETE FROM provider_spend_reservations WHERE request_id = ? AND status = 'reserved'",
-            (request_id,),
+            """
+            UPDATE provider_spend_reservations
+            SET amount_minor = ?, status = 'settled',
+                response_json = COALESCE(?, response_json), updated_at = ?
+            WHERE request_id = ?
+            """,
+            (
+                amount,
+                _encode_json(response) if response is not None else None,
+                timestamp,
+                request_id,
+            ),
         )
         db.commit()
+        return {"status": "completed", "response": response} if response is not None else None
 
-    _database_call(release)
+    if response is None:
+        _database_call(settle)
+        return None
+
+    try:
+        result = _database_call(settle)
+    except AbuseControlStorageError:
+        if request_hash is None:
+            raise
+        _save_sidecar_result(
+            request_id=request_id,
+            request_hash=request_hash,
+            response=response,
+        )
+        return {"status": "completed", "response": response, "budget_settled": False}
+    return result
 
 
 def provider_price_to_minor(price: object) -> int | None:
@@ -297,3 +462,105 @@ def client_network_key(address: str) -> str:
     parsed = ipaddress.ip_address(address)
     prefix = 64 if parsed.version == 6 else parsed.max_prefixlen
     return str(ipaddress.ip_network(f"{parsed}/{prefix}", strict=False))
+
+
+def _encode_json(response: dict) -> str:
+    import json
+    return json.dumps(response, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+
+
+def _sidecar_path() -> str:
+    path = wallet.DB_PATH
+    return str(path.with_name(path.name + ".provider-results.sqlite3"))
+
+
+def _save_sidecar_result(
+    *,
+    request_id: str,
+    request_hash: str,
+    response: dict,
+) -> None:
+    try:
+        with _opened_control_connection(_sidecar_path()) as db:
+            db.execute(
+                """
+                CREATE TABLE IF NOT EXISTS provider_results (
+                    request_id TEXT PRIMARY KEY,
+                    request_hash TEXT NOT NULL,
+                    response_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                )
+                """
+            )
+            columns = {
+                row["name"] for row in db.execute("PRAGMA table_info(provider_results)")
+            }
+            if "request_hash" not in columns:
+                db.execute(
+                    "ALTER TABLE provider_results ADD COLUMN request_hash TEXT NOT NULL DEFAULT ''"
+                )
+            db.execute(
+                """
+                INSERT INTO provider_results (request_id, request_hash, response_json, created_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(request_id) DO UPDATE SET
+                    request_hash = excluded.request_hash,
+                    response_json = excluded.response_json
+                """,
+                (
+                    request_id,
+                    request_hash,
+                    _encode_json(response),
+                    datetime.now(timezone.utc).isoformat(),
+                ),
+            )
+    except (sqlite3.Error, OSError) as error:
+        raise AbuseControlStorageError(
+            "Не удалось сохранить результат проверки для безопасного повтора"
+        ) from error
+
+
+def get_provider_result(*, request_id: str, request_hash: str) -> dict | None:
+    def read_primary(db):
+        row = db.execute(
+            """
+            SELECT request_hash, response_json FROM provider_spend_reservations
+            WHERE request_id = ?
+            """,
+            (request_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        if row["request_hash"] != request_hash:
+            raise ProviderRequestConflict
+        if row["response_json"]:
+            return _decode_json(row["response_json"])
+        return None
+
+    try:
+        result = _database_call(read_primary)
+        if result is not None:
+            return result
+    except AbuseControlStorageError:
+        result = None
+
+    sidecar_path = _sidecar_path()
+    if not os.path.exists(sidecar_path):
+        return None
+
+    try:
+        with _control_connection(sidecar_path) as db:
+            try:
+                row = db.execute(
+                    "SELECT request_hash, response_json FROM provider_results WHERE request_id = ?",
+                    (request_id,),
+                ).fetchone()
+            except sqlite3.Error:
+                return None
+            if row is None:
+                return None
+            if row["request_hash"] != request_hash:
+                raise ProviderRequestConflict
+            return _decode_json(row["response_json"])
+    except sqlite3.Error:
+        return None

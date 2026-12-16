@@ -1,10 +1,13 @@
+import hashlib
+import json
+import logging
 import os
 import re
 import uuid
 from datetime import datetime
 
 
-from fastapi import Depends, FastAPI, HTTPException, Request, status
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, field_validator, model_validator
@@ -13,13 +16,16 @@ try:
     from .abuse_controls import (
         AbuseControlStorageError,
         ProviderBudgetExceeded,
+        ProviderRequestConflict,
+        ProviderRequestInProgress,
         RateLimitExceeded,
         check_rate_limit,
         client_address,
         client_network_key,
         configured_budget,
+        ensure_provider_budget_available,
+        get_provider_result,
         provider_price_to_minor,
-        release_provider_spend,
         reserve_provider_spend,
         settle_provider_spend,
     )
@@ -42,13 +48,16 @@ except ImportError:
     from abuse_controls import (
         AbuseControlStorageError,
         ProviderBudgetExceeded,
+        ProviderRequestConflict,
+        ProviderRequestInProgress,
         RateLimitExceeded,
         check_rate_limit,
         client_address,
         client_network_key,
         configured_budget,
+        ensure_provider_budget_available,
+        get_provider_result,
         provider_price_to_minor,
-        release_provider_spend,
         reserve_provider_spend,
         settle_provider_spend,
     )
@@ -72,6 +81,7 @@ app = FastAPI(
     description="Система проверки автомобилей",
     version="1.5.0",
 )
+logger = logging.getLogger(__name__)
 
 # For production set AUTOCHECK_ALLOWED_ORIGINS to a comma-separated
 # allowlist of trusted web origins. The wildcard default is for local development.
@@ -86,7 +96,7 @@ app.add_middleware(
     allow_origins=_allowed_origins,
     allow_credentials=False,
     allow_methods=["GET", "POST"],
-    allow_headers=["Authorization", "Content-Type"],
+    allow_headers=["Authorization", "Content-Type", "Idempotency-Key"],
 )
 
 bearer_scheme = HTTPBearer(auto_error=False)
@@ -315,14 +325,45 @@ def integrations_status():
     return {"vehicle_data": get_provider_status()}
 
 @app.post("/check-car")
-def check_car(car: CarRequest, http_request: Request):
+def check_car(
+    car: CarRequest,
+    http_request: Request,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+):
     """Free-to-user preliminary report guarded by durable provider-spend controls."""
-    enforce_rate_limit(http_request, action="short_report", limit=10, window_seconds=300)
+
+    key = idempotency_key or str(uuid.uuid4())
+    if not re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", key):
+        raise HTTPException(status_code=400, detail="Некорректный Idempotency-Key")
+    request_id = hashlib.sha256(key.encode("utf-8")).hexdigest()
+    request_payload = json.dumps(
+        {"vin": car.vin, "plate": car.plate},
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    request_hash = hashlib.sha256(request_payload.encode("utf-8")).hexdigest()
+    try:
+        cached_result = get_provider_result(
+            request_id=request_id,
+            request_hash=request_hash,
+        )
+    except ProviderRequestConflict as error:
+        raise HTTPException(
+            status_code=409,
+            detail="Этот Idempotency-Key уже использован для другого автомобиля",
+        ) from error
+    if cached_result is not None:
+        return cached_result
+
+    if car.vin and not VIN_PATTERN.fullmatch(car.vin):
+        raise HTTPException(status_code=400, detail="Некорректный VIN")
+    if car.plate and not PLATE_PATTERN.fullmatch(car.plate):
+        raise HTTPException(status_code=400, detail="Некорректный госномер")
+
     try:
         estimated_cost, daily_cap, total_cap = configured_budget()
-        request_id = str(uuid.uuid4())
-        reserve_provider_spend(
-            request_id=request_id,
+        ensure_provider_budget_available(
             amount_minor=estimated_cost,
             daily_cap_minor=daily_cap,
             total_cap_minor=total_cap,
@@ -342,19 +383,52 @@ def check_car(car: CarRequest, http_request: Request):
         provider = get_provider()
         if provider is None or not hasattr(provider, "get_precheck"):
             raise ProviderNotConfigured("Источник предварительной проверки не настроен")
-        precheck = provider.get_precheck(vin=car.vin, plate=car.plate)
+        provider_status = provider.status()
+        if not provider_status.get("ready"):
+            raise ProviderNotConfigured("Источник предварительной проверки не настроен")
     except ValueError as error:
-        try:
-            release_provider_spend(request_id=request_id)
-        except AbuseControlStorageError as storage_error:
-            raise HTTPException(status_code=503, detail="Хранилище лимита расходов недоступно") from storage_error
         raise HTTPException(status_code=400, detail=str(error)) from error
     except ProviderNotConfigured as error:
-        try:
-            release_provider_spend(request_id=request_id)
-        except AbuseControlStorageError as storage_error:
-            raise HTTPException(status_code=503, detail="Хранилище лимита расходов недоступно") from storage_error
         raise HTTPException(status_code=502, detail=str(error)) from error
+    except AbuseControlStorageError as error:
+        raise HTTPException(status_code=503, detail="Настройки защиты временно недоступны") from error
+
+    enforce_rate_limit(http_request, action="short_report", limit=10, window_seconds=300)
+
+    try:
+        reservation = reserve_provider_spend(
+            request_id=request_id,
+            amount_minor=estimated_cost,
+            daily_cap_minor=daily_cap,
+            total_cap_minor=total_cap,
+            request_hash=request_hash,
+        )
+    except ProviderRequestConflict as error:
+        raise HTTPException(
+            status_code=409,
+            detail="Этот Idempotency-Key уже использован для другого автомобиля",
+        ) from error
+    except ProviderRequestInProgress as error:
+        raise HTTPException(
+            status_code=409,
+            detail="Запрос с этим Idempotency-Key уже выполняется или завершился без сохранённого результата",
+            headers={"Retry-After": "2"},
+        ) from error
+    except ProviderBudgetExceeded as error:
+        raise HTTPException(
+            status_code=429,
+            detail="Лимит расходов на запросы к поставщику исчерпан; попробуйте позже",
+        ) from error
+    except AbuseControlStorageError as error:
+        raise HTTPException(
+            status_code=503,
+            detail="Лимит расходов временно недоступен; запрос к поставщику заблокирован",
+        ) from error
+    if reservation["status"] == "completed":
+        return reservation["response"]
+
+    try:
+        precheck = provider.get_precheck(vin=car.vin, plate=car.plate)
     except ProviderError as error:
         raise HTTPException(status_code=502, detail=str(error)) from error
     except Exception as error:
@@ -363,25 +437,18 @@ def check_car(car: CarRequest, http_request: Request):
             detail="Не удалось получить краткий отчёт от поставщика данных",
         ) from error
 
-    try:
-        settle_provider_spend(
-            request_id=request_id,
-            actual_amount_minor=provider_price_to_minor(precheck.get("price")),
-        )
-    except AbuseControlStorageError as error:
-        raise HTTPException(
-            status_code=503,
-            detail="Не удалось сохранить расход поставщика; новый запрос заблокирован",
-        ) from error
-
     vin = precheck.get("vin") or car.vin
-    vin_result = decode_vin_with_nhtsa(vin) if vin else None
+    try:
+        vin_result = decode_vin_with_nhtsa(vin) if vin else None
+    except Exception:
+        logger.warning("VIN decoding failed for a short report", exc_info=True)
+        vin_result = None
     vehicle = (
         vin_result.get("data")
         if vin_result and vin_result.get("data")
         else None
     )
-    return {
+    response = {
         "status": "short",
         "vin": vin,
         "plate": precheck.get("plate") or car.plate,
@@ -391,6 +458,22 @@ def check_car(car: CarRequest, http_request: Request):
         "report": build_empty_report(vehicle=vehicle, vin_decode=vin_result),
         "message": "Предварительная проверка ApiPoint выполнена. Для полной истории закажите полный отчёт.",
     }
+    try:
+        saved = settle_provider_spend(
+            request_id=request_id,
+            request_hash=request_hash,
+            actual_amount_minor=provider_price_to_minor(precheck.get("price")),
+            response=response,
+        )
+    except AbuseControlStorageError as error:
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Не удалось надёжно сохранить результат. Повтор с тем же "
+                "Idempotency-Key не вызовет поставщика повторно."
+            ),
+        ) from error
+    return saved["response"]
 
 @app.post("/check-car/full")
 def check_car_full(

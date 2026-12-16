@@ -39,8 +39,20 @@ state, so protect and monitor backups.
 
 Only configure proxy CIDRs that are under operator control. The proxy must
 overwrite or correctly append `X-Forwarded-For`; the application ignores
-forwarding headers when the direct peer is not on the trusted list. Do not
-trust arbitrary client-provided proxy headers or broad public CIDRs.
+forwarding headers when the direct peer is not on the trusted list. The
+Procfile disables Uvicorn's independent proxy-header rewriting so the
+application can validate the actual peer against this allowlist. Do not trust
+arbitrary client-provided proxy headers or broad public CIDRs.
+
+The mobile client stores a short-report idempotency key in secure storage and
+reuses it after an uncertain network failure. The backend stores completed
+responses with their budget reservations; if the primary database is
+temporarily unavailable after the provider responds, a sidecar SQLite journal
+stores the response for replay. Keep the primary and sidecar files on the same
+persistent local disk and include both in backup/restore procedures. If both
+stores are unavailable, the response cannot be durably recovered; the
+conservative spend reservation is retained whenever the primary database is
+available.
 
 The existing per-client short-report limit is 10 requests per 5-minute fixed
 window. IPv4 addresses are limited individually and IPv6 addresses by `/64`.
