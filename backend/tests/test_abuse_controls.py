@@ -68,6 +68,14 @@ class AbuseControlTests(unittest.TestCase):
         wallet.DB_PATH = self.original_db_path
         self.temp_dir.cleanup()
 
+    def test_rate_limit_cleanup_index_exists(self):
+        with wallet._connect() as db:
+            indexes = {
+                row["name"]
+                for row in db.execute("PRAGMA index_list(request_rate_limits)")
+            }
+        self.assertIn("idx_request_rate_limits_window_start", indexes)
+
     def test_rate_limit_survives_process_restart(self):
         abuse_controls.check_rate_limit(
             action="restart-test",
