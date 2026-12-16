@@ -1,63 +1,71 @@
 # AutoCheck Telegram Bot
 
-## Purpose
+## Purpose and product rules
 
-Provide an iPhone-friendly Telegram interface to the existing AutoCheck service. The bot is an additional client; it does not replace the Flutter app, account system, vehicle providers, or Dada Cloud API.
+The bot is an additional iPhone-friendly client for AutoCheck. It uses the same backend providers and PostgreSQL database as the API when `DATABASE_URL` is configured.
 
-## Product rules
+- Preliminary check: free, up to 3 successful checks per Telegram account per Moscow calendar day.
+- Full PDF report: 180 RUB is the current retail target in the app. Telegram has a separate Stars price; do not infer a Stars amount directly from RUB.
+- Preliminary checks use ApiPoint. Full PDF reports use Antiperekup.
+- Full-report provider calls must happen only after a valid successful payment.
+- No Robokassa integration is required for the Telegram bot. Digital reports sold inside Telegram use Telegram Stars (`XTR`), not card checkout or external payment links.
+- Leave `TELEGRAM_FULL_REPORT_PRICE_STARS` empty until the owner approves a Stars price after checking net proceeds, provider costs and refund exposure.
 
-- Preliminary report: free, up to 3 successful checks per account per Moscow calendar day.
-- Full PDF report: 180 RUB retail target.
-- The full report is fulfilled by the existing Antiperekup provider. Provider calls must not happen before a confirmed payment.
-- No live charges, provider calls, production deployment, or bot polling are enabled by this feature branch.
+## Implemented bot flow
 
-## Telegram payment constraints
+- Private-chat menu and commands for short check, full report, balance, report history and support.
+- Stable internal Telegram account IDs; account IDs are derived from the verified Telegram sender ID, never accepted from message text.
+- Free short-check quota through the shared wallet/database primitive.
+- Stars invoice creation is disabled unless `TELEGRAM_FULL_REPORT_PRICE_STARS` is a valid positive integer.
+- Pre-checkout validation checks invoice payload, Telegram user, currency and exact Stars amount.
+- Successful payments are stored against a unique Telegram charge ID.
+- Paid report jobs are processed by a separate durable worker.
+- The worker sends the Antiperekup PDF and attempts a Stars refund if fulfillment fails.
+- Webhook secret validation and Telegram update-ID deduplication are enabled.
+- Payment confirmation and promotion of the report job are committed in one database transaction, so a failed queue update does not leave a paid order marked complete without a runnable job.
 
-Digital vehicle-history reports sold inside the Telegram bot must be paid for with Telegram Stars (currency `XTR`). Do not expose Robokassa, bank-card, or external checkout links inside the bot for this digital service. A future web checkout can be evaluated separately outside the bot.
+## Database and deployment architecture
 
-The user-facing Stars price must be set only after calculating the current regional Star purchase economics and the net proceeds. Do not assume that the Telegram reward value is the same as the amount paid by a buyer.
+Production API and worker must use the same PostgreSQL service through the same `DATABASE_URL`. The SQLite fallback is intended only for local development and tests; do not deploy the worker against a separate or ephemeral SQLite file.
 
-## Required implementation
+### API application
 
-1. Link a Telegram user ID to an AutoCheck account without trusting an account ID supplied by the client.
-2. Implement Telegram webhook secret-token validation and strict update parsing.
-3. Provide commands and menu actions: start, preliminary check, full report, balance, report history, support and payment support.
-4. Create Stars invoices using currency `XTR`; accept only a matching successful-payment update.
-5. Store payment updates with a unique Telegram charge ID and idempotency constraints before creating a report order.
-6. Run full report generation as a durable background job. The Telegram webhook must acknowledge updates quickly; it must not wait for the Antiperekup report polling loop.
-7. Send the completed PDF/document to the Telegram user and retain a recoverable job status if delivery fails.
-8. Implement refund handling and support lookup by Telegram charge ID.
-9. Add tests for forged webhook requests, duplicate updates, duplicate successful payments, wrong currency/amount/payload, provider failure, retry and PDF delivery failure.
+Required environment:
+- `DATABASE_URL`: existing Dada Cloud PostgreSQL connection string.
+- `TELEGRAM_BOT_TOKEN`: bot token from BotFather.
+- `TELEGRAM_WEBHOOK_SECRET`: long random secret used to authenticate webhook requests.
+- `AUTOCHECK_VEHICLE_PROVIDER=apipoint`.
+- `APIPOINT_API_KEY`: ApiPoint server-side key for preliminary checks.
+- `AUTOCHECK_FULL_REPORT_PROVIDER=antiperekup`.
+- `ANTIPEREKUP_API_KEY`: Antiperekup server-side key for full PDF reports.
+- `AUTOCHECK_ADMIN_EMAIL`: email of the administrator account.
 
-## Deployment requirements
+### Worker application
 
-- Configure `TELEGRAM_BOT_TOKEN` and `TELEGRAM_WEBHOOK_SECRET` only as Dada Cloud environment variables.
-- Configure the webhook URL after the feature is reviewed and merged.
-- Keep bot secrets out of source control, logs, screenshots and chat messages.
-- Keep the current production deployment unchanged until explicit approval.
+Build from the repository root with `Dockerfile.telegram-worker`. Start command:
 
+```bash
+python -m backend.telegram_worker
+```
 
-## Current implementation
+Required environment:
+- The exact same `DATABASE_URL` as the API.
+- The same `TELEGRAM_BOT_TOKEN` as the API.
+- The same `ANTIPEREKUP_API_KEY` as the API.
+- `AUTOCHECK_FULL_REPORT_PROVIDER=antiperekup`.
+- Optional `TELEGRAM_WORKER_POLL_SECONDS=5`.
 
-The feature branch now contains:
-- Private-chat menu and commands for short check, full report, balance, report history and payment support.
-- Telegram-user-to-internal-account mapping stored in SQLite; the bot does not ask users to expose an email or password.
-- Per-user free short-check quota using the existing Moscow-day quota primitive.
-- Stars invoice creation gated by `TELEGRAM_FULL_REPORT_PRICE_STARS`; when the value is absent or invalid, invoices are disabled.
-- Webhook secret validation and update-ID deduplication.
-- Pre-checkout validation of the user, invoice payload, currency and amount.
-- Unique Telegram charge IDs and a durable SQLite order queue.
-- Separate worker entry point: `python -m backend.telegram_worker`.
-- PDF delivery through Telegram and a Stars refund attempt if report fulfillment fails.
+Run exactly one worker replica until job claiming is upgraded and verified for multiple concurrent workers. The worker does not need a public HTTP port.
 
-## Deployment sequence (not yet performed)
+## Safe activation checklist
 
-1. Add `TELEGRAM_BOT_TOKEN` and a long random `TELEGRAM_WEBHOOK_SECRET` to the backend service environment.
-2. Deploy the API code only after review and explicit owner approval.
-3. Run `python -m backend.telegram_worker` as a second persistent process using the same persistent SQLite volume.
-4. Register the webhook at `https://YOUR_DOMAIN/telegram/webhook` with Telegram's `setWebhook` method and the `secret_token` parameter.
-5. Confirm webhook delivery and test a free short check.
-6. Before enabling invoices, calculate the Stars amount so proceeds cover the provider cost, refunds and desired margin. Set `TELEGRAM_FULL_REPORT_PRICE_STARS` only after that decision.
-7. Run a controlled Stars test purchase and verify the PDF delivery and refund path.
+1. Merge and deploy reviewed application code only after tests pass.
+2. Configure API and worker with the same PostgreSQL service and server-side provider keys.
+3. Verify `/health/database` reports PostgreSQL healthy.
+4. Start one worker replica and confirm it can read the shared report-job table.
+5. Set `TELEGRAM_WEBHOOK_URL=https://<AutoCheck-domain>/telegram/webhook` and `TELEGRAM_WEBHOOK_SECRET` on the API service. Register the webhook once with `python -m backend.register_telegram_webhook`; the helper validates HTTPS and never prints the bot token or secret.
+6. Test `/start`, one free ApiPoint check, balance and report history.
+7. Keep Stars invoices disabled until the owner explicitly approves the Stars price.
+8. After approval, make one controlled Stars test purchase and verify PDF delivery, duplicate-update handling and refund behavior.
 
-The API and worker must share the same persistent SQLite database. Do not run the worker on an ephemeral filesystem or as multiple competing workers.
+Never commit tokens, webhook secrets, database URLs or provider keys. Do not register the production webhook, enable Stars invoices, make live provider calls or change Dada Cloud production settings as part of build-only validation.

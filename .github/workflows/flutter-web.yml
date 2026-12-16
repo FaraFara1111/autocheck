@@ -1,22 +1,28 @@
-name: Flutter web build
+name: Flutter web, Android and Docker builds
 
 on:
   pull_request:
     branches:
       - fix/apipoint-report-and-sqlite-cleanup
+      - release/telegram-postgres-hardening
   push:
     branches:
       - fix/apipoint-report-and-sqlite-cleanup
+      - release/telegram-postgres-hardening
       - feature/telegram-bot
+
+concurrency:
+  group: autocheck-build-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   flutter-web:
+    name: Flutter web build
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-      - name: Set up Flutter
-        uses: subosito/flutter-action@v2
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
         with:
           channel: stable
           cache: true
@@ -24,8 +30,48 @@ jobs:
         run: flutter pub get
       - name: Build web release
         run: flutter build web --release
-      - name: Build production Docker image
-        run: docker build --tag autocheck-web-test .
 
-      - name: Build Telegram worker Docker image
+  android-apk:
+    name: Android release APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Install dependencies
+        run: flutter pub get
+      - name: Build Android APK
+        run: flutter build apk --release
+      - name: Upload Android APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: autocheck-android-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+          retention-days: 14
+
+  api-docker:
+    name: API Docker image
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build production API image
+        run: docker build --tag autocheck-api-test .
+
+  telegram-worker-docker:
+    name: Telegram worker Docker image
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Telegram worker image
         run: docker build --file Dockerfile.telegram-worker --tag autocheck-telegram-worker-test .

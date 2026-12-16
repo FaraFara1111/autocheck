@@ -283,15 +283,22 @@ def _send_full_invoice(*, telegram_user_id: int, account_id: str, chat_id: int, 
                ON CONFLICT(payload) DO NOTHING""",
             (f"pending:{payload}", payload, str(telegram_user_id), account_id, str(chat_id), vehicle_input, _now(), _now()),
         )
-    _telegram_call("sendInvoice", {
-        "chat_id": chat_id,
-        "title": "Полный отчёт AutoCheck",
-        "description": f"Полная история автомобиля по VIN или госномеру. Цена на сайте: {FULL_REPORT_PRICE_RUB} ₽.",
-        "payload": payload,
-        "provider_token": "",
-        "currency": "XTR",
-        "prices": [{"label": "Полный отчёт", "amount": amount}],
-    })
+    try:
+        _telegram_call("sendInvoice", {
+            "chat_id": chat_id,
+            "title": "Полный отчёт AutoCheck",
+            "description": f"Полная история автомобиля по VIN или госномеру. Цена на сайте: {FULL_REPORT_PRICE_RUB} ₽.",
+            "payload": payload,
+            "provider_token": "",
+            "currency": "XTR",
+            "prices": [{"label": "Полный отчёт", "amount": amount}],
+        })
+    except Exception:
+        # Do not leave an orphaned pending order if Telegram rejects the invoice.
+        with _connect() as db:
+            db.execute("DELETE FROM telegram_report_jobs WHERE payload=? AND order_id=?", (payload, f"pending:{payload}"))
+            db.execute("DELETE FROM telegram_payment_intents WHERE payload=? AND status='pending'", (payload,))
+        raise
 
 
 def _answer_pre_checkout(query: dict[str, Any]) -> None:
@@ -305,8 +312,11 @@ def _answer_pre_checkout(query: dict[str, Any]) -> None:
         initialize_telegram_storage()
         with _connect() as db:
             intent = db.execute(
-                "SELECT telegram_user_id, amount_stars, status FROM telegram_payment_intents WHERE payload=?",
-                (payload,),
+                """SELECT i.telegram_user_id, i.amount_stars, i.status
+                   FROM telegram_payment_intents i
+                   JOIN telegram_report_jobs j ON j.payload=i.payload
+                   WHERE i.payload=? AND j.order_id=?""",
+                (payload, f"pending:{payload}"),
             ).fetchone()
         approved = bool(
             intent
@@ -349,43 +359,63 @@ def _handle_successful_payment(message: dict[str, Any], telegram_user_id: int, c
     charge_id = payment.get("telegram_payment_charge_id")
     currency = payment.get("currency")
     amount = payment.get("total_amount")
+    if not isinstance(payload, str) or not isinstance(charge_id, str) or not charge_id:
+        send_message(chat_id, "Платёж получен, но данные заказа неполные. Напишите в поддержку.")
+        return
+    if currency != "XTR" or not isinstance(amount, int):
+        send_message(chat_id, "Платёж получен с неподходящими параметрами. Напишите в поддержку.")
+        return
+
     initialize_telegram_storage()
+    outcome = "invalid"
+    # Payment confirmation and queue promotion must be one transaction. If the
+    # worker job cannot be promoted, leave the intent pending so Telegram's
+    # webhook retry can safely finish the operation instead of losing a paid order.
     with _connect() as db:
+        db.execute("BEGIN IMMEDIATE")
         intent = db.execute(
             "SELECT * FROM telegram_payment_intents WHERE payload=?",
             (payload,),
         ).fetchone()
-    if not intent:
-        send_message(chat_id, "Платёж получен, но счёт не найден. Напишите в поддержку и укажите Telegram ID платежа из истории Stars.")
-        return
-    if intent["status"] == "paid" and intent["telegram_charge_id"] == charge_id:
-        return
-    if (
-        intent["status"] != "pending"
-        or intent["telegram_user_id"] != str(telegram_user_id)
-        or currency != "XTR"
-        or amount != intent["amount_stars"]
-        or not charge_id
-    ):
-        send_message(chat_id, "Платёж получен, но заказ не удалось автоматически подтвердить. Напишите в поддержку и укажите Telegram ID платежа из истории Stars.")
-        return
+        if intent and intent["status"] == "paid" and intent["telegram_charge_id"] == charge_id:
+            db.commit()
+            return
+        if (
+            intent
+            and intent["status"] == "pending"
+            and intent["telegram_user_id"] == str(telegram_user_id)
+            and intent["currency"] == "XTR"
+            and intent["amount_stars"] == amount
+        ):
+            updated_intent = db.execute(
+                """UPDATE telegram_payment_intents
+                   SET status='paid', paid_at=?, telegram_charge_id=?
+                   WHERE payload=? AND status='pending'""",
+                (_now(), charge_id, payload),
+            )
+            if updated_intent.rowcount == 1:
+                queued = db.execute(
+                    """UPDATE telegram_report_jobs SET order_id=?, status='queued', updated_at=?
+                       WHERE payload=? AND order_id=?""",
+                    (
+                        f"tg-{hashlib.sha256(charge_id.encode()).hexdigest()[:24]}",
+                        _now(),
+                        payload,
+                        f"pending:{payload}",
+                    ),
+                )
+                if queued.rowcount == 1:
+                    db.commit()
+                    outcome = "confirmed"
+                else:
+                    db.rollback()
+            else:
+                db.rollback()
 
-    # The report is a direct paid order, not a wallet top-up. This avoids
-    # exposing the newly paid check to a simultaneous purchase in the mobile app.
-    initialize_telegram_storage()
-    with _connect() as db:
-        db.execute(
-            """UPDATE telegram_payment_intents
-               SET status='paid', paid_at=?, telegram_charge_id=?
-               WHERE payload=? AND status='pending'""",
-            (_now(), charge_id, payload),
-        )
-        db.execute(
-            """UPDATE telegram_report_jobs SET order_id=?, status='queued', updated_at=?
-               WHERE payload=? AND order_id=?""",
-            (f"tg-{hashlib.sha256(charge_id.encode()).hexdigest()[:24]}", _now(), payload, f"pending:{payload}"),
-        )
-    send_message(chat_id, "Оплата Stars подтверждена. Заказ создан, начинаю формировать полный отчёт. Это может занять несколько минут.")
+    if outcome == "confirmed":
+        send_message(chat_id, "Оплата Stars подтверждена. Заказ создан, начинаю формировать полный отчёт. Это может занять несколько минут.")
+    else:
+        send_message(chat_id, "Платёж получен, но заказ не удалось автоматически подтвердить. Напишите в поддержку и укажите Telegram ID платежа из истории Stars.")
 
 
 def _handle_text(message: dict[str, Any], account_id: str, telegram_user_id: int, chat_id: int) -> None:
@@ -436,7 +466,6 @@ def _handle_text(message: dict[str, Any], account_id: str, telegram_user_id: int
     except ValueError as error:
         send_message(chat_id, str(error))
         return
-    _set_pending_action(telegram_user_id, None)
     if action == "full":
         _send_full_invoice(
             telegram_user_id=telegram_user_id,
@@ -444,8 +473,10 @@ def _handle_text(message: dict[str, Any], account_id: str, telegram_user_id: int
             chat_id=chat_id,
             vehicle_input=f"{kind}:{value}",
         )
+        _set_pending_action(telegram_user_id, None)
         return
 
+    _set_pending_action(telegram_user_id, None)
     reserved = False
     try:
         remaining = reserve_daily_short_check(account_id=account_id, daily_limit=3)
