@@ -272,6 +272,12 @@ def _handle_message(message: dict[str, Any], update_id: int) -> None:
                 idempotency_key=f"tg:{user_id}:{update_id}",
             )
         except Exception as error:
+            # A duplicate Telegram delivery can arrive while the original
+            # short check is still running. Let the webhook return 503 so
+            # Telegram retries later; never persist this transient 409 as
+            # the update's final reply or advance delivery progress.
+            if getattr(error, "status_code", None) == 409:
+                raise
             detail = getattr(error, "detail", None) or "Не удалось выполнить проверку."
             send_message(chat_id, f"Ошибка проверки: {str(detail)[:500]}")
             return
@@ -346,7 +352,11 @@ def process_update(update: dict[str, Any]) -> None:
             raise RuntimeError("Telegram update is already claimed but has no recoverable saved reply")
         if saved.get("ignored"):
             return
-        send_message(saved["chat_id"], saved["response_text"])
+        token = _CURRENT_UPDATE_ID.set(update_id)
+        try:
+            send_message(saved["chat_id"], saved["response_text"])
+        finally:
+            _CURRENT_UPDATE_ID.reset(token)
         return
 
     token = _CURRENT_UPDATE_ID.set(update_id)
