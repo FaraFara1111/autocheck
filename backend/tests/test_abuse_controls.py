@@ -504,7 +504,7 @@ class ShortCheckBudgetRouteTests(unittest.TestCase):
         self.assertEqual(provider_error.exception.status_code, 502)
         self.assertEqual(budget_error.exception.status_code, 429)
 
-    def test_saved_report_replays_after_primary_sqlite_failure(self):
+    def test_primary_store_failure_keeps_reservation_and_never_repeats_provider_call(self):
         class FakeProvider:
             calls = 0
 
@@ -517,9 +517,8 @@ class ShortCheckBudgetRouteTests(unittest.TestCase):
                 return {
                     "provider": "apipoint",
                     "vin": vin,
-                    # Simulate provider price above estimate; recovery must reconcile it.
-                    "price": "5.30",
-                    "data": {"vin": vin, "vehicle": {"make": "Test"}},
+                    "price": "2.10",
+                    "data": {"vin": vin},
                 }
 
         provider = FakeProvider()
@@ -536,7 +535,7 @@ class ShortCheckBudgetRouteTests(unittest.TestCase):
             "os.environ",
             {
                 "AUTOCHECK_SHORT_CHECK_COST_RUB": "2.10",
-                "AUTOCHECK_PROVIDER_DAILY_BUDGET_RUB": "5.30",
+                "AUTOCHECK_PROVIDER_DAILY_BUDGET_RUB": "10.00",
                 "AUTOCHECK_PROVIDER_TOTAL_BUDGET_RUB": "10.00",
             },
         ), patch.object(main, "get_provider", return_value=provider), patch.object(
@@ -546,32 +545,29 @@ class ShortCheckBudgetRouteTests(unittest.TestCase):
             "_control_connection",
             side_effect=fail_primary_after_provider,
         ):
-            first = main.check_car(
-                main.CarRequest(vin=VIN),
-                self.request,
-                idempotency_key="replay-after-db-failure",
-            )
-            # The primary DB outage is transient: it occurs while settling the
-            # provider response, then recovers before the client retries. The
-            # retry must pass normal rate limiting and recover the saved sidecar
-            # response without calling the provider a second time.
-            fail_primary["value"] = False
-            replay = main.check_car(
-                main.CarRequest(vin=VIN),
-                self.request,
-                idempotency_key="replay-after-db-failure",
-            )
-            # Reconciliation must charge the actual 5.30 ₽ before new requests.
-            with self.assertRaises(main.HTTPException) as budget_error:
+            with self.assertRaises(main.HTTPException) as first_error:
                 main.check_car(
-                    main.CarRequest(vin="1HGCM82633A004352"),
+                    main.CarRequest(vin=VIN),
                     self.request,
-                    idempotency_key="new-request-after-sidecar-recovery",
+                    idempotency_key="primary-store-failure",
+                )
+            fail_primary["value"] = False
+            with self.assertRaises(main.HTTPException) as retry_error:
+                main.check_car(
+                    main.CarRequest(vin=VIN),
+                    self.request,
+                    idempotency_key="primary-store-failure",
                 )
 
-        self.assertEqual(replay, first)
-        self.assertEqual(budget_error.exception.status_code, 429)
+        self.assertEqual(first_error.exception.status_code, 503)
+        self.assertEqual(retry_error.exception.status_code, 409)
         self.assertEqual(provider.calls, 1)
+        with wallet._connect() as db:
+            reservation = db.execute(
+                "SELECT status, response_json FROM provider_spend_reservations"
+            ).fetchone()
+        self.assertEqual(reservation["status"], "reserved")
+        self.assertIsNone(reservation["response_json"])
 
     def test_idempotency_key_replays_only_matching_vehicle_request(self):
         class FakeProvider:
