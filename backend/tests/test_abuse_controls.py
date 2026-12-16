@@ -550,6 +550,11 @@ class ShortCheckBudgetRouteTests(unittest.TestCase):
                 self.request,
                 idempotency_key="replay-after-db-failure",
             )
+            # The primary DB outage is transient: it occurs while settling the
+            # provider response, then recovers before the client retries. The
+            # retry must pass normal rate limiting and recover the saved sidecar
+            # response without calling the provider a second time.
+            fail_primary["value"] = False
             replay = main.check_car(
                 main.CarRequest(vin=VIN),
                 self.request,
