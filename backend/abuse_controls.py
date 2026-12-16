@@ -604,6 +604,17 @@ def _reconcile_sidecar_results() -> None:
         with _opened_control_connection(sidecar_path) as sidecar:
             sidecar.execute("BEGIN IMMEDIATE")
             try:
+                sidecar.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS provider_results (
+                        request_id TEXT PRIMARY KEY,
+                        request_hash TEXT NOT NULL,
+                        response_json TEXT NOT NULL,
+                        created_at TEXT NOT NULL,
+                        actual_amount_minor INTEGER
+                    )
+                    """
+                )
                 columns = {
                     row["name"] for row in sidecar.execute("PRAGMA table_info(provider_results)")
                 }
