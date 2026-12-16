@@ -1,9 +1,7 @@
 import os
 import re
-import time
 import uuid
 from datetime import datetime
-from collections import defaultdict, deque
 
 
 from fastapi import Depends, FastAPI, HTTPException, Request, status
@@ -12,6 +10,19 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, field_validator, model_validator
 
 try:
+    from .abuse_controls import (
+        AbuseControlStorageError,
+        ProviderBudgetExceeded,
+        RateLimitExceeded,
+        check_rate_limit,
+        client_address,
+        client_network_key,
+        configured_budget,
+        provider_price_to_minor,
+        release_provider_spend,
+        reserve_provider_spend,
+        settle_provider_spend,
+    )
     from .report import build_empty_report, normalize_apipoint_report
     from .providers import get_provider, get_provider_status
     from .providers.base import ProviderError, ProviderNotConfigured
@@ -28,6 +39,19 @@ try:
     from .admin import get_admin_overview, list_users, adjust_user_wallet, admin_create_promo
 except ImportError:
     # Also supports running Uvicorn from inside the backend folder.
+    from abuse_controls import (
+        AbuseControlStorageError,
+        ProviderBudgetExceeded,
+        RateLimitExceeded,
+        check_rate_limit,
+        client_address,
+        client_network_key,
+        configured_budget,
+        provider_price_to_minor,
+        release_provider_spend,
+        reserve_provider_spend,
+        settle_provider_spend,
+    )
     from report import build_empty_report, normalize_apipoint_report
     from providers import get_provider, get_provider_status
     from providers.base import ProviderError, ProviderNotConfigured
@@ -68,25 +92,26 @@ app.add_middleware(
 bearer_scheme = HTTPBearer(auto_error=False)
 
 
-# Lightweight per-process throttling for development/single-worker deployments.
-# Use a shared rate-limit store (for example Redis) behind multiple workers in production.
-_RATE_LIMIT_BUCKETS: dict[str, deque[float]] = defaultdict(deque)
-
-
 def enforce_rate_limit(request: Request, *, action: str, limit: int, window_seconds: int) -> None:
-    client_host = request.client.host if request.client else "unknown"
-    key = f"{action}:{client_host}"
-    now = time.monotonic()
-    bucket = _RATE_LIMIT_BUCKETS[key]
-    while bucket and now - bucket[0] > window_seconds:
-        bucket.popleft()
-    if len(bucket) >= limit:
+    try:
+        address = client_address(request)
+        check_rate_limit(
+            action=action,
+            client_ip=client_network_key(address),
+            limit=limit,
+            window_seconds=window_seconds,
+        )
+    except RateLimitExceeded as error:
         raise HTTPException(
             status_code=429,
             detail="Слишком много попыток. Попробуйте позже.",
-            headers={"Retry-After": str(window_seconds)},
-        )
-    bucket.append(now)
+            headers={"Retry-After": str(max(1, error.retry_after))},
+        ) from error
+    except AbuseControlStorageError as error:
+        raise HTTPException(
+            status_code=503,
+            detail="Защита запросов временно недоступна; повторите позже",
+        ) from error
 
 # Russian registration plates use only these letters.
 PLATE_LETTERS = "АВЕКМНОРСТУХABEKMHOPCTYX"
@@ -291,21 +316,62 @@ def integrations_status():
 
 @app.post("/check-car")
 def check_car(car: CarRequest, http_request: Request):
-    """Paid-by-provider preliminary check; no user wallet debit is made."""
+    """Free-to-user preliminary report guarded by durable provider-spend controls."""
     enforce_rate_limit(http_request, action="short_report", limit=10, window_seconds=300)
+    try:
+        estimated_cost, daily_cap, total_cap = configured_budget()
+        request_id = str(uuid.uuid4())
+        reserve_provider_spend(
+            request_id=request_id,
+            amount_minor=estimated_cost,
+            daily_cap_minor=daily_cap,
+            total_cap_minor=total_cap,
+        )
+    except ProviderBudgetExceeded as error:
+        raise HTTPException(
+            status_code=429,
+            detail="Лимит расходов на запросы к поставщику исчерпан; попробуйте позже",
+        ) from error
+    except AbuseControlStorageError as error:
+        raise HTTPException(
+            status_code=503,
+            detail="Лимит расходов временно недоступен; запрос к поставщику заблокирован",
+        ) from error
+
     try:
         provider = get_provider()
         if provider is None or not hasattr(provider, "get_precheck"):
             raise ProviderNotConfigured("Источник предварительной проверки не настроен")
         precheck = provider.get_precheck(vin=car.vin, plate=car.plate)
     except ValueError as error:
+        try:
+            release_provider_spend(request_id=request_id)
+        except AbuseControlStorageError as storage_error:
+            raise HTTPException(status_code=503, detail="Хранилище лимита расходов недоступно") from storage_error
         raise HTTPException(status_code=400, detail=str(error)) from error
+    except ProviderNotConfigured as error:
+        try:
+            release_provider_spend(request_id=request_id)
+        except AbuseControlStorageError as storage_error:
+            raise HTTPException(status_code=503, detail="Хранилище лимита расходов недоступно") from storage_error
+        raise HTTPException(status_code=502, detail=str(error)) from error
     except ProviderError as error:
         raise HTTPException(status_code=502, detail=str(error)) from error
     except Exception as error:
         raise HTTPException(
             status_code=502,
             detail="Не удалось получить краткий отчёт от поставщика данных",
+        ) from error
+
+    try:
+        settle_provider_spend(
+            request_id=request_id,
+            actual_amount_minor=provider_price_to_minor(precheck.get("price")),
+        )
+    except AbuseControlStorageError as error:
+        raise HTTPException(
+            status_code=503,
+            detail="Не удалось сохранить расход поставщика; новый запрос заблокирован",
         ) from error
 
     vin = precheck.get("vin") or car.vin
