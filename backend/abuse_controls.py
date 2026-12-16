@@ -280,7 +280,6 @@ def ensure_provider_budget_available(
     now: datetime | None = None,
 ) -> None:
     """Reject exhausted budgets with a read-only check before rate-limit writes."""
-    _reconcile_sidecar_results()
     if min(amount_minor, daily_cap_minor, total_cap_minor) <= 0:
         raise ValueError("Provider spend settings must be positive")
     current = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
@@ -313,7 +312,6 @@ def reserve_provider_spend(
     now: datetime | None = None,
 ) -> dict[str, object]:
     """Atomically reserve budget; reservations count as spend until safely settled."""
-    _reconcile_sidecar_results()
     if min(amount_minor, daily_cap_minor, total_cap_minor) <= 0:
         raise ValueError("Provider spend settings must be positive")
     current = now or datetime.now(timezone.utc)
