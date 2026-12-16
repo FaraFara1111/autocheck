@@ -675,5 +675,65 @@ class ShortCheckBudgetRouteTests(unittest.TestCase):
         self.assertEqual(response_holder["response"]["status"], "short")
 
 
+    def test_apipoint_plate_validation_happens_before_budget_reservation(self):
+        from backend.providers.apipoint import ApiPointProvider
+
+        provider = ApiPointProvider()
+        provider.api_key = "test-only-token"
+        with patch.object(main, "get_provider", return_value=provider), patch.object(
+            provider, "_call"
+        ) as provider_call:
+            with self.assertRaises(main.HTTPException) as error:
+                main.check_car(
+                    main.CarRequest(plate="A123AA777"),
+                    self.request,
+                    idempotency_key="latin-plate-no-vin",
+                )
+
+        self.assertEqual(error.exception.status_code, 400)
+        provider_call.assert_not_called()
+        with wallet._connect() as db:
+            reservations = db.execute(
+                "SELECT COUNT(*) FROM provider_spend_reservations"
+            ).fetchone()[0]
+        self.assertEqual(reservations, 0)
+
+    def test_existing_pending_key_is_checked_before_exhausted_budget(self):
+        key = "pending-key-before-budget"
+        request_id = hashlib.sha256(key.encode("utf-8")).hexdigest()
+        request_payload = json.dumps(
+            {"vin": VIN, "plate": None},
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        request_hash = hashlib.sha256(request_payload.encode("utf-8")).hexdigest()
+        abuse_controls.reserve_provider_spend(
+            request_id=request_id,
+            request_hash=request_hash,
+            amount_minor=210,
+            daily_cap_minor=210,
+            total_cap_minor=210,
+        )
+
+        with patch.object(main, "get_provider") as get_provider, patch.dict(
+            "os.environ",
+            {
+                "AUTOCHECK_SHORT_CHECK_COST_RUB": "2.10",
+                "AUTOCHECK_PROVIDER_DAILY_BUDGET_RUB": "2.10",
+                "AUTOCHECK_PROVIDER_TOTAL_BUDGET_RUB": "2.10",
+            },
+        ):
+            with self.assertRaises(main.HTTPException) as error:
+                main.check_car(
+                    main.CarRequest(vin=VIN),
+                    self.request,
+                    idempotency_key=key,
+                )
+
+        self.assertEqual(error.exception.status_code, 409)
+        get_provider.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
