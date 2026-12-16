@@ -25,6 +25,20 @@ charged the request. Limits fail closed: database/configuration errors produce
 HTTP 503 and no provider call; exhausted limits produce HTTP 429 and no provider
 call.
 
+## Monitoring and recovery
+
+Monitor backend logs for `provider_result_sidecar_fallback`. This marker
+means the provider returned a result but the primary spend ledger could not
+persist it; inspect the matching `request_id` and verify the sidecar file is
+present on persistent storage. Do not delete sidecar records or manually
+release reservations while a provider outcome is uncertain.
+
+Distinguish HTTP 429 (request-rate or configured spend ceiling reached) from
+HTTP 503 (abuse-control storage/configuration unavailable). Check the configured
+daily and cumulative ceilings in `AUTOCHECK_PROVIDER_DAILY_BUDGET_RUB` and
+`AUTOCHECK_PROVIDER_TOTAL_BUDGET_RUB`, and compare them with
+`provider_spend_reservations` in the primary SQLite database.
+
 ## Deployment topology and proxies
 
 SQLite `BEGIN IMMEDIATE` serializes rate-limit and budget reservations across

@@ -448,6 +448,10 @@ def settle_provider_spend(
     except AbuseControlStorageError:
         if request_hash is None:
             raise
+        logger.warning(
+            "provider_result_sidecar_fallback request_id=%s",
+            request_id,
+        )
         _save_sidecar_result(
             request_id=request_id,
             request_hash=request_hash,
