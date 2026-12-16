@@ -14,6 +14,7 @@ try:
         register_account,
     )
     from backend.telegram_bot import process_update
+    from backend.wallet_charges import consume_check, get_charged_report
 except ImportError:
     import main
     import wallet
@@ -25,6 +26,7 @@ except ImportError:
         register_account,
     )
     from telegram_bot import process_update
+    from wallet_charges import consume_check, get_charged_report
 
 
 class TelegramAccountTests(unittest.TestCase):
@@ -65,6 +67,33 @@ class TelegramAccountTests(unittest.TestCase):
     def test_update_claim_is_idempotent(self):
         self.assertTrue(claim_telegram_update(update_id=987654))
         self.assertFalse(claim_telegram_update(update_id=987654))
+
+    def test_full_report_is_persisted_atomically_with_wallet_charge(self):
+        account_id = "telegram-purchase-test"
+        with wallet._connect() as db:
+            db.execute(
+                "INSERT INTO wallets (account_id, paid_checks, gift_checks, updated_at) VALUES (?, 1, 0, 'now')",
+                (account_id,),
+            )
+        report = {"vin": "1HGCM82633A004352", "report": {"sections": [{"name": "history"}]}}
+        charge = consume_check(
+            account_id=account_id,
+            idempotency_key="telegram:42:7005",
+            report_payload=report,
+        )
+        recovered = get_charged_report(
+            account_id=account_id,
+            idempotency_key="telegram:42:7005",
+        )
+        duplicate = consume_check(
+            account_id=account_id,
+            idempotency_key="telegram:42:7005",
+            report_payload={"report": {"wrong": True}},
+        )
+        self.assertEqual(charge["balance"]["total_checks"], 0)
+        self.assertEqual(recovered["report_payload"], report)
+        self.assertEqual(duplicate["report_payload"], report)
+        self.assertEqual(duplicate["balance"]["total_checks"], 0)
 
     def test_failed_delivery_replays_saved_reply_without_reprocessing(self):
         update = {
