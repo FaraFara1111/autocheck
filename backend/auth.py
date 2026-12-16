@@ -21,6 +21,7 @@ except ImportError:
 PASSWORD_ITERATIONS = 310_000
 SESSION_DAYS = 30
 EMAIL_PATTERN = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
+TELEGRAM_EMAIL_DOMAIN = "telegram.autocheck.invalid"
 
 
 def is_admin_account(account: dict[str, Any]) -> bool:
@@ -106,7 +107,7 @@ def get_or_create_telegram_account(
         ).fetchone()
         if row is None:
             account_id = str(uuid.uuid4())
-            email = f"telegram_{telegram_id}@users.autocheck.invalid"
+            email = f"telegram_{telegram_id}@{TELEGRAM_EMAIL_DOMAIN}"
             salt = secrets.token_bytes(16)
             password = secrets.token_urlsafe(48)
             password_hash = _password_digest(password, salt)
@@ -214,15 +215,36 @@ def get_telegram_update_response(*, update_id: int) -> dict[str, Any] | None:
             """,
             (update_id,),
         ).fetchone()
-    if row is None or row["chat_id"] is None or row["response_text"] is None:
+    if row is None:
+        return None
+    if row["chat_id"] == -1:
+        return {"ignored": True}
+    if row["chat_id"] is None or row["response_text"] is None:
         return None
     return {"chat_id": row["chat_id"], "response_text": row["response_text"]}
 
 
+def mark_telegram_update_ignored(*, update_id: int) -> None:
+    """Persist a terminal no-op for updates intentionally ignored (e.g. photo-only)."""
+    if not isinstance(update_id, int) or update_id < 0:
+        raise ValueError("Некорректный Telegram update ID")
+    initialize_auth_storage()
+    with _connect() as db:
+        cursor = db.execute(
+            "UPDATE telegram_processed_updates SET chat_id = -1, response_text = '' WHERE update_id = ?",
+            (update_id,),
+        )
+        if cursor.rowcount != 1:
+            raise RuntimeError("Telegram update claim is missing")
+
+
 def _normalize_email(email: str) -> str:
+
     value = email.strip().lower()
     if len(value) > 254 or not EMAIL_PATTERN.fullmatch(value):
         raise ValueError("Укажите корректный адрес электронной почты")
+    if value.endswith("@users.autocheck.invalid") or value.endswith(f"@{TELEGRAM_EMAIL_DOMAIN}"):
+        raise ValueError("Этот адрес электронной почты зарезервирован системой")
     return value
 
 
