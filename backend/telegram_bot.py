@@ -1,7 +1,8 @@
 """Telegram Bot API integration for AutoCheck.
 
 The bot uses Telegram Stars (XTR) for in-bot digital report sales. All state is
-stored in the same persistent SQLite database as the AutoCheck wallet.
+stored in the same configured database as the AutoCheck wallet (PostgreSQL in
+production, SQLite only for local development and tests).
 """
 from __future__ import annotations
 
@@ -287,7 +288,7 @@ def _send_full_invoice(*, telegram_user_id: int, account_id: str, chat_id: int, 
         _telegram_call("sendInvoice", {
             "chat_id": chat_id,
             "title": "Полный отчёт AutoCheck",
-            "description": f"Полная история автомобиля по VIN или госномеру. Цена на сайте: {FULL_REPORT_PRICE_RUB} ₽.",
+            "description": "Полная история автомобиля по VIN или госномеру. Оплата цифрового отчёта — Telegram Stars.",
             "payload": payload,
             "provider_token": "",
             "currency": "XTR",
