@@ -623,6 +623,11 @@ def check_car_full(
             request_fingerprint=request_fingerprint,
         )
         if previous_purchase is not None:
+            if previous_purchase.get("idempotency_conflict"):
+                raise HTTPException(
+                    status_code=409,
+                    detail="Этот Idempotency-Key уже использован для другого автомобиля",
+                )
             if previous_purchase["report_payload"] is None:
                 raise HTTPException(
                     status_code=424,
