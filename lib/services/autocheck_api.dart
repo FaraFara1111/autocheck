@@ -46,7 +46,11 @@ class AutoCheckApi {
 
       if (response.statusCode == 200) {
         if (decoded is Map<String, dynamic>) {
-          await _clearPendingShortReportKey(vehicleKey, idempotencyKey);
+          try {
+            await _clearPendingShortReportKey(vehicleKey, idempotencyKey);
+          } catch (_) {
+            // The server has already cached the successful response.
+          }
           return decoded;
         }
         throw const FormatException('Сервер вернул данные в неизвестном формате');
@@ -54,7 +58,7 @@ class AutoCheckApi {
 
       if (decoded is Map<String, dynamic>) {
         final detail = decoded['detail'];
-        if (response.statusCode != 409 && response.statusCode != 503) {
+        if (response.statusCode < 500 && response.statusCode != 409 && response.statusCode != 429) {
           await _clearPendingShortReportKey(vehicleKey, idempotencyKey);
         }
         throw Exception(
@@ -73,8 +77,11 @@ class AutoCheckApi {
   }
 
   static String _shortReportVehicleKey(String? vin, String? plate) {
-    return '${vin?.trim().toUpperCase() ?? ''}|'
-        '${plate?.replaceAll(' ', '').replaceAll('-', '').toUpperCase() ?? ''}';
+    final normalizedPlate = (plate ?? '')
+        .replaceAll(RegExp(r'\s+'), '')
+        .replaceAll('-', '')
+        .toUpperCase();
+    return '${vin?.trim().toUpperCase() ?? ''}|$normalizedPlate';
   }
 
   static Future<String> _pendingShortReportKey(String vehicleKey) {

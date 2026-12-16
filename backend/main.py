@@ -20,6 +20,8 @@ try:
         ProviderRequestInProgress,
         RateLimitExceeded,
         check_rate_limit,
+        check_rate_limit_available,
+        ensure_request_not_in_progress,
         client_address,
         client_network_key,
         configured_budget,
@@ -52,6 +54,8 @@ except ImportError:
         ProviderRequestInProgress,
         RateLimitExceeded,
         check_rate_limit,
+        check_rate_limit_available,
+        ensure_request_not_in_progress,
         client_address,
         client_network_key,
         configured_budget,
@@ -362,36 +366,59 @@ def check_car(
         raise HTTPException(status_code=400, detail="Некорректный госномер")
 
     try:
-        estimated_cost, daily_cap, total_cap = configured_budget()
-        ensure_provider_budget_available(
-            amount_minor=estimated_cost,
-            daily_cap_minor=daily_cap,
-            total_cap_minor=total_cap,
-        )
-    except ProviderBudgetExceeded as error:
-        raise HTTPException(
-            status_code=429,
-            detail="Лимит расходов на запросы к поставщику исчерпан; попробуйте позже",
-        ) from error
-    except AbuseControlStorageError as error:
-        raise HTTPException(
-            status_code=503,
-            detail="Лимит расходов временно недоступен; запрос к поставщику заблокирован",
-        ) from error
-
-    try:
         provider = get_provider()
         if provider is None or not hasattr(provider, "get_precheck"):
             raise ProviderNotConfigured("Источник предварительной проверки не настроен")
         provider_status = provider.status()
         if not provider_status.get("ready"):
             raise ProviderNotConfigured("Источник предварительной проверки не настроен")
+        validator = getattr(provider, "validate_precheck_input", None)
+        if callable(validator):
+            validator(vin=car.vin, plate=car.plate)
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
     except ProviderNotConfigured as error:
         raise HTTPException(status_code=502, detail=str(error)) from error
     except AbuseControlStorageError as error:
         raise HTTPException(status_code=503, detail="Настройки защиты временно недоступны") from error
+
+    try:
+        ensure_request_not_in_progress(request_id=request_id, request_hash=request_hash)
+    except ProviderRequestConflict as error:
+        raise HTTPException(status_code=409, detail="Этот Idempotency-Key уже использован для другого автомобиля") from error
+    except ProviderRequestInProgress as error:
+        raise HTTPException(
+            status_code=409,
+            detail="Запрос с этим Idempotency-Key уже выполняется или требует сверки; повторите с тем же ключом",
+            headers={"Retry-After": "2"},
+        ) from error
+    except AbuseControlStorageError as error:
+        raise HTTPException(status_code=503, detail="Состояние предыдущего запроса временно недоступно") from error
+
+    try:
+        address = client_address(http_request)
+        check_rate_limit_available(
+            action="short_report",
+            client_ip=client_network_key(address),
+            limit=10,
+            window_seconds=300,
+        )
+        estimated_cost, daily_cap, total_cap = configured_budget()
+        ensure_provider_budget_available(
+            amount_minor=estimated_cost,
+            daily_cap_minor=daily_cap,
+            total_cap_minor=total_cap,
+        )
+    except RateLimitExceeded as error:
+        raise HTTPException(
+            status_code=429,
+            detail="Слишком много попыток. Попробуйте позже.",
+            headers={"Retry-After": str(max(1, error.retry_after))},
+        ) from error
+    except ProviderBudgetExceeded as error:
+        raise HTTPException(status_code=429, detail="Лимит расходов на запросы к поставщику исчерпан; попробуйте позже") from error
+    except AbuseControlStorageError as error:
+        raise HTTPException(status_code=503, detail="Лимит расходов временно недоступен; запрос к поставщику заблокирован") from error
 
     enforce_rate_limit(http_request, action="short_report", limit=10, window_seconds=300)
 

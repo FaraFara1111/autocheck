@@ -109,13 +109,69 @@ def _database_call(callback):
             if database_path not in _READY_DATABASES:
                 with _READY_LOCK:
                     if database_path not in _READY_DATABASES:
-                        _ensure_storage(db)
+                        # Serialize schema inspection and ALTER TABLE across workers.
+                        db.execute("BEGIN IMMEDIATE")
+                        try:
+                            _ensure_storage(db)
+                            db.commit()
+                        except Exception:
+                            db.rollback()
+                            raise
                         _READY_DATABASES.add(database_path)
             return callback(db)
     except (sqlite3.Error, OSError) as error:
         raise AbuseControlStorageError(
             "Хранилище ограничений временно недоступно"
         ) from error
+
+
+def check_rate_limit_available(
+    *,
+    action: str,
+    client_ip: str,
+    limit: int,
+    window_seconds: int,
+    now: float | None = None,
+) -> None:
+    """Read-only fast rejection; does not consume a request slot."""
+    if limit < 1 or window_seconds < 1:
+        raise ValueError("Rate-limit settings must be positive")
+    current_time = int(time.time() if now is None else now)
+    window_start = (current_time // window_seconds) * window_seconds
+    client_hash = hashlib.sha256(client_ip.encode("utf-8")).hexdigest()
+
+    def check(db) -> None:
+        row = db.execute(
+            """
+            SELECT request_count FROM request_rate_limits
+            WHERE action = ? AND client_hash = ? AND window_start = ?
+            """,
+            (action, client_hash, window_start),
+        ).fetchone()
+        if row is not None and row["request_count"] >= limit:
+            raise RateLimitExceeded(window_start + window_seconds - current_time)
+
+    _database_call(check)
+
+
+def ensure_request_not_in_progress(*, request_id: str, request_hash: str) -> None:
+    """Reject a known in-flight/indeterminate operation before new-request limits."""
+    def check(db) -> None:
+        row = db.execute(
+            """
+            SELECT request_hash, response_json FROM provider_spend_reservations
+            WHERE request_id = ?
+            """,
+            (request_id,),
+        ).fetchone()
+        if row is None:
+            return
+        if row["request_hash"] != request_hash:
+            raise ProviderRequestConflict
+        if not row["response_json"]:
+            raise ProviderRequestInProgress
+
+    _database_call(check)
 
 
 def check_rate_limit(
@@ -549,7 +605,7 @@ def get_provider_result(*, request_id: str, request_hash: str) -> dict | None:
         return None
 
     try:
-        with _control_connection(sidecar_path) as db:
+        with _opened_control_connection(sidecar_path) as db:
             try:
                 row = db.execute(
                     "SELECT request_hash, response_json FROM provider_results WHERE request_id = ?",
