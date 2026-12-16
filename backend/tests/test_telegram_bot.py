@@ -102,6 +102,16 @@ class TelegramBotStorageTests(unittest.TestCase):
             })
         self.assertFalse(api.call_args.args[1]["ok"])
 
+    def test_stars_price_must_be_a_positive_bounded_integer(self):
+        for raw in ("", "0", "-1", "1.5", "not-a-number", "100001"):
+            with self.subTest(raw=raw):
+                with patch.dict(os.environ, {"TELEGRAM_FULL_REPORT_PRICE_STARS": raw}):
+                    self.assertEqual(telegram_bot._stars_price(), 0)
+        with patch.dict(os.environ, {"TELEGRAM_FULL_REPORT_PRICE_STARS": "1"}):
+            self.assertEqual(telegram_bot._stars_price(), 1)
+        with patch.dict(os.environ, {"TELEGRAM_FULL_REPORT_PRICE_STARS": "100000"}):
+            self.assertEqual(telegram_bot._stars_price(), 100000)
+
     def test_invoice_copy_does_not_misstate_ruble_price_for_stars(self):
         with patch.dict(os.environ, {"TELEGRAM_FULL_REPORT_PRICE_STARS": "250"}):
             with patch.object(telegram_bot, "_telegram_call") as api:
