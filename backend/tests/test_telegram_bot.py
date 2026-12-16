@@ -115,5 +115,73 @@ class TelegramBotStorageTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "database offline"):
                     telegram_bot.process_telegram_update(update)
 
+
+    def test_successful_stars_payment_atomically_queues_report_and_is_idempotent(self):
+        payload = telegram_bot._create_payment_intent(
+            telegram_user_id=12345,
+            account_id="telegram:12345",
+            chat_id=12345,
+            amount_stars=250,
+        )
+        with wallet._connect() as db:
+            db.execute(
+                """INSERT INTO telegram_report_jobs
+                   (order_id, payload, telegram_user_id, account_id, chat_id,
+                    vehicle_input, status, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, ?)""",
+                (f"pending:{payload}", payload, "12345", "telegram:12345",
+                 "12345", "vin:WVWZZZ1JZXW000001", "now", "now"),
+            )
+
+        update = {"successful_payment": {
+            "invoice_payload": payload,
+            "telegram_payment_charge_id": "stars-charge-1",
+            "currency": "XTR",
+            "total_amount": 250,
+        }}
+        with patch.object(telegram_bot, "send_message") as send:
+            telegram_bot._handle_successful_payment(update, 12345, 12345)
+            telegram_bot._handle_successful_payment(update, 12345, 12345)
+
+        with wallet._connect() as db:
+            intent = db.execute(
+                "SELECT status, telegram_charge_id FROM telegram_payment_intents WHERE payload=?",
+                (payload,),
+            ).fetchone()
+            job = db.execute(
+                "SELECT order_id, status FROM telegram_report_jobs WHERE payload=?",
+                (payload,),
+            ).fetchone()
+        self.assertEqual(intent["status"], "paid")
+        self.assertEqual(intent["telegram_charge_id"], "stars-charge-1")
+        self.assertEqual(job["order_id"], "tg-" + __import__("hashlib").sha256(
+            b"stars-charge-1"
+        ).hexdigest()[:24])
+        self.assertEqual(job["status"], "queued")
+        send.assert_called_once()
+
+    def test_payment_intent_is_not_marked_paid_when_report_job_is_missing(self):
+        payload = telegram_bot._create_payment_intent(
+            telegram_user_id=12345,
+            account_id="telegram:12345",
+            chat_id=12345,
+            amount_stars=250,
+        )
+        update = {"successful_payment": {
+            "invoice_payload": payload,
+            "telegram_payment_charge_id": "stars-charge-missing-job",
+            "currency": "XTR",
+            "total_amount": 250,
+        }}
+        with patch.object(telegram_bot, "send_message"):
+            telegram_bot._handle_successful_payment(update, 12345, 12345)
+        with wallet._connect() as db:
+            intent = db.execute(
+                "SELECT status, telegram_charge_id FROM telegram_payment_intents WHERE payload=?",
+                (payload,),
+            ).fetchone()
+        self.assertEqual(intent["status"], "pending")
+        self.assertIsNone(intent["telegram_charge_id"])
+
 if __name__ == "__main__":
     unittest.main()
