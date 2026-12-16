@@ -283,15 +283,22 @@ def _send_full_invoice(*, telegram_user_id: int, account_id: str, chat_id: int, 
                ON CONFLICT(payload) DO NOTHING""",
             (f"pending:{payload}", payload, str(telegram_user_id), account_id, str(chat_id), vehicle_input, _now(), _now()),
         )
-    _telegram_call("sendInvoice", {
-        "chat_id": chat_id,
-        "title": "Полный отчёт AutoCheck",
-        "description": f"Полная история автомобиля по VIN или госномеру. Цена на сайте: {FULL_REPORT_PRICE_RUB} ₽.",
-        "payload": payload,
-        "provider_token": "",
-        "currency": "XTR",
-        "prices": [{"label": "Полный отчёт", "amount": amount}],
-    })
+    try:
+        _telegram_call("sendInvoice", {
+            "chat_id": chat_id,
+            "title": "Полный отчёт AutoCheck",
+            "description": f"Полная история автомобиля по VIN или госномеру. Цена на сайте: {FULL_REPORT_PRICE_RUB} ₽.",
+            "payload": payload,
+            "provider_token": "",
+            "currency": "XTR",
+            "prices": [{"label": "Полный отчёт", "amount": amount}],
+        })
+    except Exception:
+        # Do not leave an orphaned pending order if Telegram rejects the invoice.
+        with _connect() as db:
+            db.execute("DELETE FROM telegram_report_jobs WHERE payload=? AND order_id=?", (payload, f"pending:{payload}"))
+            db.execute("DELETE FROM telegram_payment_intents WHERE payload=? AND status='pending'", (payload,))
+        raise
 
 
 def _answer_pre_checkout(query: dict[str, Any]) -> None:
@@ -305,8 +312,11 @@ def _answer_pre_checkout(query: dict[str, Any]) -> None:
         initialize_telegram_storage()
         with _connect() as db:
             intent = db.execute(
-                "SELECT telegram_user_id, amount_stars, status FROM telegram_payment_intents WHERE payload=?",
-                (payload,),
+                """SELECT i.telegram_user_id, i.amount_stars, i.status
+                   FROM telegram_payment_intents i
+                   JOIN telegram_report_jobs j ON j.payload=i.payload
+                   WHERE i.payload=? AND j.order_id=?""",
+                (payload, f"pending:{payload}"),
             ).fetchone()
         approved = bool(
             intent
@@ -456,7 +466,6 @@ def _handle_text(message: dict[str, Any], account_id: str, telegram_user_id: int
     except ValueError as error:
         send_message(chat_id, str(error))
         return
-    _set_pending_action(telegram_user_id, None)
     if action == "full":
         _send_full_invoice(
             telegram_user_id=telegram_user_id,
@@ -464,8 +473,10 @@ def _handle_text(message: dict[str, Any], account_id: str, telegram_user_id: int
             chat_id=chat_id,
             vehicle_input=f"{kind}:{value}",
         )
+        _set_pending_action(telegram_user_id, None)
         return
 
+    _set_pending_action(telegram_user_id, None)
     reserved = False
     try:
         remaining = reserve_daily_short_check(account_id=account_id, daily_limit=3)
