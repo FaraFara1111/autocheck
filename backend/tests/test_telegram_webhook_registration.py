@@ -40,6 +40,18 @@ class TelegramWebhookRegistrationTests(unittest.TestCase):
         self.assertEqual(body["allowed_updates"], ["message", "pre_checkout_query"])
         self.assertFalse(body["drop_pending_updates"])
 
+    def test_rejects_invalid_webhook_secret_characters(self):
+        env = {
+            "TELEGRAM_BOT_TOKEN": "123:fake-token",
+            "TELEGRAM_WEBHOOK_SECRET": "bad secret with spaces",
+            "TELEGRAM_WEBHOOK_URL": "https://autocheck.example/telegram/webhook",
+        }
+        with patch.dict("os.environ", env, clear=True):
+            with patch.object(register_telegram_webhook, "urlopen") as open_url:
+                with self.assertRaisesRegex(RuntimeError, "letters, digits"):
+                    register_telegram_webhook.register_webhook()
+                open_url.assert_not_called()
+
     def test_rejects_non_https_or_wrong_webhook_path_before_network_call(self):
         env = {
             "TELEGRAM_BOT_TOKEN": "123:fake-token",
