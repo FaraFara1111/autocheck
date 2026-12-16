@@ -168,6 +168,7 @@ def _telegram_client_request(user_id: int):
         "raw_path": b"/telegram/internal",
         "query_string": b"",
         "headers": [],
+        "autocheck_channel": "telegram",
         "client": (str(address), 0),
         "server": ("localhost", 8000),
     }
