@@ -28,14 +28,20 @@ call.
 ## Monitoring and recovery
 
 The primary SQLite database is the sole source of truth for reservations and
-completed responses. If the provider returns a result but the database cannot
-persist it, the API returns HTTP 503 and leaves the reservation in place. A
-retry with the same idempotency key returns HTTP 409 rather than calling the
-provider again. The report may need manual support/reconciliation; do not
-release an uncertain reservation or retry with a new key until the provider
-billing outcome is checked. This deliberate fail-closed behavior avoids a
-second independent journal whose backup could be out of sync with the wallet
-and spend ledger.
+completed responses. Each new reservation has a 120-second execution lease.
+While that lease is active, a duplicate request with the same idempotency key
+returns HTTP 409 (still running). If the lease expires without a saved result,
+the API returns HTTP 424 with an explicit uncertain state; it keeps the spend
+reservation and blocks another provider call for that key. The mobile client
+preserves the key for this response. If the original worker later completes,
+the saved result can still be replayed with that key.
+
+If the provider returns a result but the database cannot persist it, the API
+returns HTTP 503 and leaves the reservation in place. The report may need
+manual support/reconciliation; do not release an uncertain reservation or
+retry with a new key until the provider billing outcome is checked. This
+deliberate fail-closed behavior avoids a second independent journal whose
+backup could be out of sync with the wallet and spend ledger.
 
 Distinguish HTTP 429 (request-rate or configured spend ceiling reached) from
 HTTP 503 (abuse-control storage/configuration unavailable). Check the configured
