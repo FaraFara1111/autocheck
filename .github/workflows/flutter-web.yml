@@ -8,6 +8,7 @@ on:
   push:
     branches:
       - fix/apipoint-report-and-sqlite-cleanup
+      - release/telegram-postgres-hardening
       - feature/telegram-bot
 
 concurrency:
