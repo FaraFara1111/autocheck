@@ -4,6 +4,7 @@ on:
   pull_request:
     branches:
       - fix/apipoint-report-and-sqlite-cleanup
+      - release/telegram-postgres-hardening
   push:
     branches:
       - fix/apipoint-report-and-sqlite-cleanup
