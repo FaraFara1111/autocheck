@@ -18,6 +18,7 @@ try:
         ProviderBudgetExceeded,
         ProviderRequestConflict,
         ProviderRequestInProgress,
+        ProviderRequestUncertain,
         RateLimitExceeded,
         check_rate_limit,
         check_rate_limit_available,
@@ -52,6 +53,7 @@ except ImportError:
         ProviderBudgetExceeded,
         ProviderRequestConflict,
         ProviderRequestInProgress,
+        ProviderRequestUncertain,
         RateLimitExceeded,
         check_rate_limit,
         check_rate_limit_available,
@@ -376,6 +378,16 @@ def check_car(
         ensure_request_not_in_progress(request_id=request_id, request_hash=request_hash)
     except ProviderRequestConflict as error:
         raise HTTPException(status_code=409, detail="Этот Idempotency-Key уже использован для другого автомобиля") from error
+    except ProviderRequestUncertain as error:
+        raise HTTPException(
+            status_code=424,
+            detail=(
+                "Попытка проверки завершилась без сохранённого результата. Поставщик мог "
+                "обработать запрос, поэтому резерв сохранён и повторный платный вызов заблокирован. "
+                "Не начинайте новую проверку с другим ключом до сверки списания."
+            ),
+            headers={"X-AutoCheck-Request-State": "uncertain"},
+        ) from error
     except ProviderRequestInProgress as error:
         raise HTTPException(
             status_code=409,
@@ -441,6 +453,16 @@ def check_car(
         raise HTTPException(
             status_code=409,
             detail="Этот Idempotency-Key уже использован для другого автомобиля",
+        ) from error
+    except ProviderRequestUncertain as error:
+        raise HTTPException(
+            status_code=424,
+            detail=(
+                "Попытка проверки завершилась без сохранённого результата. Поставщик мог "
+                "обработать запрос, поэтому резерв сохранён и повторный платный вызов заблокирован. "
+                "Не начинайте новую проверку с другим ключом до сверки списания."
+            ),
+            headers={"X-AutoCheck-Request-State": "uncertain"},
         ) from error
     except ProviderRequestInProgress as error:
         raise HTTPException(
