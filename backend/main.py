@@ -37,7 +37,7 @@ try:
     from .report import build_empty_report, normalize_apipoint_report
     from .providers import get_provider, get_provider_status
     from .providers.base import ProviderError, ProviderNotConfigured
-    from .wallet_charges import consume_check, get_charged_report
+    from .wallet_charges import claim_full_report_attempt, consume_check, get_charged_report
     from .vin_decoder import decode_vin_with_nhtsa
     from .auth import (
         is_admin_account,
@@ -73,7 +73,7 @@ except ImportError:
     from report import build_empty_report, normalize_apipoint_report
     from providers import get_provider, get_provider_status
     from providers.base import ProviderError, ProviderNotConfigured
-    from wallet_charges import consume_check, get_charged_report
+    from wallet_charges import claim_full_report_attempt, consume_check, get_charged_report
     from vin_decoder import decode_vin_with_nhtsa
     from auth import (
         is_admin_account,
@@ -409,7 +409,8 @@ def check_car(
     key = idempotency_key or str(uuid.uuid4())
     if not re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", key):
         raise HTTPException(status_code=400, detail="Некорректный Idempotency-Key")
-    request_id = hashlib.sha256(key.encode("utf-8")).hexdigest()
+    channel = "telegram" if http_request.scope.get("autocheck_channel") == "telegram" else "http"
+    request_id = hashlib.sha256(f"{channel}:{key}".encode("utf-8")).hexdigest()
     request_payload = json.dumps(
         {"vin": car.vin, "plate": car.plate},
         ensure_ascii=False,
@@ -647,6 +648,36 @@ def check_car_full(
         raise HTTPException(
             status_code=402,
             detail="Недостаточно проверок на балансе для полного отчёта",
+        )
+
+    try:
+        attempt_state = claim_full_report_attempt(
+            account_id=account["account_id"],
+            idempotency_key=charge_key,
+            request_fingerprint=request_fingerprint,
+        )
+    except Exception as error:
+        logger.exception("Could not claim full-report provider attempt")
+        raise HTTPException(
+            status_code=503,
+            detail="Не удалось безопасно зарезервировать запрос; поставщик не вызывался",
+        ) from error
+    if attempt_state == "conflict":
+        raise HTTPException(
+            status_code=409,
+            detail="Этот Idempotency-Key уже использован для другого автомобиля",
+        )
+    if attempt_state == "in_progress":
+        raise HTTPException(
+            status_code=409,
+            detail="Полный отчёт с этим ключом уже запрашивается; повторите позже с тем же ключом",
+            headers={"Retry-After": "2"},
+        )
+    if attempt_state == "uncertain":
+        raise HTTPException(
+            status_code=424,
+            detail="Предыдущая попытка могла быть оплачена поставщику; повторный вызов заблокирован, требуется сверка",
+            headers={"X-AutoCheck-Request-State": "uncertain"},
         )
 
     try:
