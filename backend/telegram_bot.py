@@ -23,6 +23,7 @@ try:
         save_telegram_update_response,
     )
     from .wallet import get_wallet_balance
+    from .wallet_charges import get_charged_report
 except ImportError:
     from auth import (
         claim_telegram_update,
@@ -33,6 +34,7 @@ except ImportError:
         save_telegram_update_response,
     )
     from wallet import get_wallet_balance
+    from wallet_charges import get_charged_report
 
 logger = logging.getLogger(__name__)
 _CURRENT_UPDATE_ID: ContextVar[int | None] = ContextVar("telegram_update_id", default=None)
@@ -273,7 +275,30 @@ def process_update(update: dict[str, Any]) -> None:
     if not claim_telegram_update(update_id=update_id):
         saved = get_telegram_update_response(update_id=update_id)
         if saved is None:
-            raise RuntimeError("Telegram update is already claimed but has no saved reply")
+            # A process may have committed a full-report debit and its durable
+            # report immediately before crashing, but not yet saved the Telegram
+            # reply. Recover only when that exact purchase record exists; never
+            # restart an uncharged/in-flight paid operation.
+            message = update.get("message")
+            text_value = message.get("text") if isinstance(message, dict) else None
+            if isinstance(text_value, str):
+                command = text_value.strip().partition(" ")[0].split("@", 1)[0].lower()
+                sender = message.get("from") or {}
+                user_id = sender.get("id")
+                account = get_telegram_account(telegram_user_id=user_id) if isinstance(user_id, int) else None
+                if command == "/full" and account is not None:
+                    purchase = get_charged_report(
+                        account_id=account["account_id"],
+                        idempotency_key=f"telegram:{user_id}:{update_id}",
+                    )
+                    if purchase and purchase.get("report_payload") is not None:
+                        token = _CURRENT_UPDATE_ID.set(update_id)
+                        try:
+                            _handle_message(message, update_id)
+                        finally:
+                            _CURRENT_UPDATE_ID.reset(token)
+                        return
+            raise RuntimeError("Telegram update is already claimed but has no recoverable saved reply")
         if saved.get("ignored"):
             return
         send_message(saved["chat_id"], saved["response_text"])
