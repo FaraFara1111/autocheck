@@ -29,6 +29,7 @@ except ImportError:
         get_or_create_telegram_account,
         get_telegram_account,
         get_telegram_update_response,
+        mark_telegram_update_ignored,
         save_telegram_update_response,
     )
     from wallet import get_wallet_balance
