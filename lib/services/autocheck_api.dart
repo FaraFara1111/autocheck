@@ -60,7 +60,10 @@ class AutoCheckApi {
 
       if (decoded is Map<String, dynamic>) {
         final detail = decoded['detail'];
-        if (response.statusCode < 500 && response.statusCode != 409 && response.statusCode != 429) {
+        if (response.statusCode < 500 &&
+            response.statusCode != 409 &&
+            response.statusCode != 424 &&
+            response.statusCode != 429) {
           await _clearPendingShortReportKey(vehicleKey, idempotencyKey);
         }
         throw Exception(
