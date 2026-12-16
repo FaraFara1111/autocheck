@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
@@ -51,12 +52,45 @@ class AuthApi {
     if (token == null || token.isEmpty) {
       throw const AuthException('Войдите в аккаунт');
     }
-    return _send(
-      'POST',
-      '/check-car/full',
-      token: token,
-      body: {'vin': vin, 'plate': plate},
-    );
+    final keyStorageName = _fullReportKeyStorageName(vin, plate);
+    final idempotencyKey = await _pendingFullReportKey(keyStorageName);
+    try {
+      final result = await _send(
+        'POST',
+        '/check-car/full',
+        token: token,
+        body: {'vin': vin, 'plate': plate},
+        extraHeaders: {'Idempotency-Key': idempotencyKey},
+      );
+      await _storage.delete(key: keyStorageName);
+      return result;
+    } on AuthException catch (error) {
+      if (const {400, 402, 422, 502}.contains(error.statusCode)) {
+        await _storage.delete(key: keyStorageName);
+      }
+      rethrow;
+    }
+  }
+
+  static String _fullReportKeyStorageName(String? vin, String? plate) {
+    final vehicle = '${vin?.trim().toUpperCase() ?? ''}|'
+        '${plate?.replaceAll(' ', '').replaceAll('-', '').toUpperCase() ?? ''}';
+    return 'autocheck_full_report_${base64Url.encode(utf8.encode(vehicle))}';
+  }
+
+  static Future<String> _pendingFullReportKey(String storageKey) async {
+    final existing = await _storage.read(key: storageKey);
+    if (existing != null && existing.isNotEmpty) return existing;
+
+    final random = Random.secure();
+    final bytes = List<int>.generate(16, (_) => random.nextInt(256));
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    final hex = bytes.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join();
+    final key = '${hex.substring(0, 8)}-${hex.substring(8, 12)}-'
+        '${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
+    await _storage.write(key: storageKey, value: key);
+    return key;
   }
 
   static Future<Map<String, dynamic>> me() async {
@@ -170,6 +204,7 @@ class AuthApi {
     String path, {
     Map<String, dynamic>? body,
     String? token,
+    Map<String, String>? extraHeaders,
   }) async {
     final uri = Uri.parse('${AutoCheckApi.baseUrl}$path');
     try {
@@ -177,6 +212,7 @@ class AuthApi {
       final headers = <String, String>{
         'Content-Type': 'application/json',
         if (token != null) 'Authorization': 'Bearer $token',
+        ...?extraHeaders,
       };
 
       if (method == 'GET') {

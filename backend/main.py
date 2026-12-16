@@ -1,21 +1,32 @@
+import hashlib
+import json
 import os
 import re
 import time
-import uuid
-from datetime import datetime
 from collections import defaultdict, deque
+from datetime import datetime
 
 
-from fastapi import Depends, FastAPI, HTTPException, Request, status
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, field_validator, model_validator
 
 try:
-    from .report import build_empty_report, normalize_apipoint_report
+    from .report import (
+        build_empty_report,
+        has_meaningful_report_data,
+        normalize_apipoint_report,
+    )
     from .providers import get_provider, get_provider_status
     from .providers.base import ProviderError, ProviderNotConfigured
-    from .wallet_charges import consume_check
+    from .report_idempotency import (
+        claim_report_request,
+        complete_report_request,
+        fail_report_request,
+        release_report_request,
+        validate_idempotency_key,
+    )
     from .vin_decoder import decode_vin_with_nhtsa
     from .auth import (
         is_admin_account,
@@ -28,10 +39,20 @@ try:
     from .admin import get_admin_overview, list_users, adjust_user_wallet, admin_create_promo
 except ImportError:
     # Also supports running Uvicorn from inside the backend folder.
-    from report import build_empty_report, normalize_apipoint_report
+    from report import (
+        build_empty_report,
+        has_meaningful_report_data,
+        normalize_apipoint_report,
+    )
     from providers import get_provider, get_provider_status
     from providers.base import ProviderError, ProviderNotConfigured
-    from wallet_charges import consume_check
+    from report_idempotency import (
+        claim_report_request,
+        complete_report_request,
+        fail_report_request,
+        release_report_request,
+        validate_idempotency_key,
+    )
     from vin_decoder import decode_vin_with_nhtsa
     from auth import (
         is_admin_account,
@@ -62,7 +83,7 @@ app.add_middleware(
     allow_origins=_allowed_origins,
     allow_credentials=False,
     allow_methods=["GET", "POST"],
-    allow_headers=["Authorization", "Content-Type"],
+    allow_headers=["Authorization", "Content-Type", "Idempotency-Key"],
 )
 
 bearer_scheme = HTTPBearer(auto_error=False)
@@ -330,18 +351,72 @@ def check_car(car: CarRequest, http_request: Request):
 def check_car_full(
     car: CarRequest,
     http_request: Request,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     account=Depends(current_account),
 ):
-    enforce_rate_limit(http_request, action="full_report", limit=3, window_seconds=300)
-    """Paid full report: call the provider only for an account with a check,
-    and debit exactly one check only after a non-empty provider report arrives.
-    """
-    balance = get_wallet_balance(account_id=account["account_id"])
-    if balance["total_checks"] < 1:
+    """Return one persisted full-report result for each authenticated request key."""
+    try:
+        request_key = validate_idempotency_key(idempotency_key)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+    account_id = account["account_id"]
+    request_payload = json.dumps(
+        {"vin": car.vin, "plate": car.plate},
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    request_hash = hashlib.sha256(request_payload.encode("utf-8")).hexdigest()
+    request_state = claim_report_request(
+        account_id=account_id,
+        idempotency_key=request_key,
+        request_hash=request_hash,
+    )
+    if request_state["status"] == "completed":
+        return request_state["response"]
+    if request_state["status"] == "failed":
         raise HTTPException(
-            status_code=402,
-            detail="Недостаточно проверок на балансе для полного отчёта",
+            status_code=request_state["error_status"],
+            detail=request_state["error_detail"],
         )
+    if request_state["status"] == "key_conflict":
+        raise HTTPException(
+            status_code=409,
+            detail="Этот Idempotency-Key уже использован для другого автомобиля",
+        )
+    if request_state["status"] == "in_progress":
+        raise HTTPException(
+            status_code=409,
+            detail="Запрос полного отчёта с этим ключом ещё выполняется",
+            headers={"Retry-After": "2"},
+        )
+
+    owner_token = request_state["owner_token"]
+    try:
+        enforce_rate_limit(http_request, action="full_report", limit=3, window_seconds=300)
+    except HTTPException:
+        release_report_request(
+            account_id=account_id,
+            idempotency_key=request_key,
+            owner_token=owner_token,
+        )
+        raise
+
+    def fail(status_code: int, detail: str) -> None:
+        fail_report_request(
+            account_id=account_id,
+            idempotency_key=request_key,
+            owner_token=owner_token,
+            error_status=status_code,
+            error_detail=detail,
+        )
+
+    balance = get_wallet_balance(account_id=account_id)
+    if balance["total_checks"] < 1:
+        detail = "Недостаточно проверок на балансе для полного отчёта"
+        fail(402, detail)
+        raise HTTPException(status_code=402, detail=detail)
 
     try:
         provider = get_provider()
@@ -349,53 +424,65 @@ def check_car_full(
             raise ProviderNotConfigured("Источник автомобильных данных не выбран")
         provider_result = provider.get_report(vin=car.vin, plate=car.plate)
     except ValueError as error:
+        fail(400, str(error))
         raise HTTPException(status_code=400, detail=str(error)) from error
     except ProviderError as error:
+        fail(502, str(error))
         raise HTTPException(status_code=502, detail=str(error)) from error
     except Exception as error:
+        detail = "Не удалось получить полный отчёт от поставщика данных"
+        fail(502, detail)
         raise HTTPException(
             status_code=502,
-            detail="Не удалось получить полный отчёт от поставщика данных",
+            detail=detail,
         ) from error
 
     report_data = provider_result.get("report") if isinstance(provider_result, dict) else None
-    metadata_keys = {
-        "Task", "Msg", "StartRequest", "CompleteRequest", "Error", "RequestParams"
-    }
-    meaningful_report = (
-        {key: value for key, value in report_data.items() if key not in metadata_keys}
-        if isinstance(report_data, dict)
-        else {}
-    )
-    if not meaningful_report or not any(
-        value not in (None, "", [], {}) for value in meaningful_report.values()
-    ):
+    if not has_meaningful_report_data(report_data):
+        detail = "Поставщик не вернул содержательные данные отчёта; проверка не списана"
+        fail(502, detail)
         raise HTTPException(
             status_code=502,
-            detail="Поставщик не вернул содержательные данные отчёта; проверка не списана",
+            detail=detail,
         )
 
     try:
-        charge = consume_check(
-            account_id=account["account_id"],
-            idempotency_key=str(uuid.uuid4()),
+        normalized_report = normalize_apipoint_report(
+            report_data,
+            vin=provider_result.get("vin") or car.vin,
+            plate=provider_result.get("plate") or car.plate,
+        )
+        response = {
+            "status": "full",
+            "vin": provider_result.get("vin") or car.vin,
+            "plate": provider_result.get("plate") or car.plate,
+            "provider": provider_result.get("provider"),
+            "provider_price_rub": provider_result.get("price"),
+            "report": normalized_report,
+            "provider_raw": report_data,
+            "message": "Полный отчёт получен. Неопознанные поля сохранены в исходных данных поставщика.",
+        }
+        json.dumps(response, ensure_ascii=False, allow_nan=False)
+    except Exception as error:
+        detail = "Не удалось обработать полный отчёт; проверка не списана"
+        fail(502, detail)
+        raise HTTPException(status_code=502, detail=detail) from error
+
+    try:
+        completion = complete_report_request(
+            account_id=account_id,
+            idempotency_key=request_key,
+            owner_token=owner_token,
+            response=response,
         )
     except ValueError as error:
+        fail(402, str(error))
         raise HTTPException(status_code=402, detail=str(error)) from error
 
-    normalized_report = normalize_apipoint_report(
-        report_data,
-        vin=provider_result.get("vin") or car.vin,
-        plate=provider_result.get("plate") or car.plate,
-    )
-    return {
-        "status": "full",
-        "vin": provider_result.get("vin") or car.vin,
-        "plate": provider_result.get("plate") or car.plate,
-        "provider": provider_result.get("provider"),
-        "provider_price_rub": provider_result.get("price"),
-        "report": normalized_report,
-        "provider_raw": report_data,
-        "wallet": charge["balance"],
-        "message": "Полный отчёт получен. Неопознанные поля сохранены в исходных данных поставщика.",
-    }
+    if completion["status"] != "completed":
+        raise HTTPException(
+            status_code=409,
+            detail="Не удалось подтвердить результат запроса; повторите его с тем же ключом",
+            headers={"Retry-After": "2"},
+        )
+    return completion["response"]

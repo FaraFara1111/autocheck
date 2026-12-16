@@ -95,6 +95,31 @@ def _meaningful(value: Any) -> bool:
     return True
 
 
+def has_meaningful_report_data(payload: Any) -> bool:
+    """Return whether a provider payload contains report data, not only task metadata/errors."""
+    metadata_keys = {
+        "task",
+        "msg",
+        "startrequest",
+        "completerequest",
+        "error",
+        "requestparams",
+        "status",
+        "message",
+    }
+    if isinstance(payload, dict):
+        if payload.get("error") is True or payload.get("Error") is True:
+            return False
+        return any(
+            has_meaningful_report_data(value)
+            for key, value in payload.items()
+            if _key_token(key) not in metadata_keys
+        )
+    if isinstance(payload, list):
+        return any(has_meaningful_report_data(value) for value in payload)
+    return payload not in (None, "")
+
+
 def _find_named_value(payload: Any, accepted: tuple[str, ...]) -> Any:
     accepted_tokens = {_key_token(item) for item in accepted}
     if isinstance(payload, dict):
