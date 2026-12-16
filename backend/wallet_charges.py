@@ -182,3 +182,70 @@ def get_charged_report(*, account_id: str, idempotency_key: str, request_fingerp
     if not row["report_json"]:
         return {"charged": True, "report_payload": None}
     return {"charged": True, "report_payload": json.loads(row["report_json"])}
+
+
+
+def claim_full_report_attempt(
+    *, account_id: str, idempotency_key: str, request_fingerprint: str,
+) -> str:
+    """Atomically assign one caller as owner of a full-report provider attempt.
+
+    Returns "claimed" for the sole owner. Replays are rejected while the
+    attempt is live, and become uncertain after the lease expires: an external
+    provider may already have charged, so the same key must never call again.
+    """
+    from datetime import timedelta
+
+    if not account_id or len(account_id) > 128:
+        raise ValueError("Некорректный идентификатор аккаунта")
+    if not idempotency_key or len(idempotency_key) > 128:
+        raise ValueError("Некорректный ключ операции")
+    if not request_fingerprint or len(request_fingerprint) > 128:
+        raise ValueError("Некорректный отпечаток запроса")
+
+    initialize_wallet_storage()
+    now = datetime.now(timezone.utc)
+    timestamp = now.isoformat()
+    lease_expires = (now + timedelta(seconds=120)).isoformat()
+    with _connect() as db:
+        db.execute(
+            """
+            CREATE TABLE IF NOT EXISTS wallet_report_attempts (
+                account_id TEXT NOT NULL,
+                idempotency_key TEXT NOT NULL,
+                request_fingerprint TEXT NOT NULL,
+                started_at TEXT NOT NULL,
+                lease_expires_at TEXT NOT NULL,
+                PRIMARY KEY (account_id, idempotency_key)
+            )
+            """
+        )
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute(
+            """
+            SELECT request_fingerprint, lease_expires_at
+            FROM wallet_report_attempts
+            WHERE account_id = ? AND idempotency_key = ?
+            """,
+            (account_id, idempotency_key),
+        ).fetchone()
+        if row is not None:
+            db.commit()
+            if row["request_fingerprint"] != request_fingerprint:
+                return "conflict"
+            try:
+                expiry = datetime.fromisoformat(row["lease_expires_at"])
+            except (TypeError, ValueError):
+                return "uncertain"
+            return "in_progress" if expiry > now else "uncertain"
+
+        db.execute(
+            """
+            INSERT INTO wallet_report_attempts
+                (account_id, idempotency_key, request_fingerprint, started_at, lease_expires_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (account_id, idempotency_key, request_fingerprint, timestamp, lease_expires),
+        )
+        db.commit()
+    return "claimed"
