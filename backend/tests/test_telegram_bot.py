@@ -11,9 +11,11 @@ try:
         get_or_create_telegram_account,
         get_telegram_account,
         get_telegram_update_response,
+        get_telegram_delivery_progress,
+        save_telegram_delivery_progress,
         register_account,
     )
-    from backend.telegram_bot import process_update
+    from backend.telegram_bot import process_update, send_message, TelegramRetryAfter, _CURRENT_UPDATE_ID
     from backend.wallet_charges import consume_check, get_charged_report
 except ImportError:
     import main
@@ -25,7 +27,7 @@ except ImportError:
         get_telegram_update_response,
         register_account,
     )
-    from telegram_bot import process_update
+    from telegram_bot import process_update, send_message, TelegramRetryAfter, _CURRENT_UPDATE_ID
     from wallet_charges import consume_check, get_charged_report
 
 
@@ -81,6 +83,7 @@ class TelegramAccountTests(unittest.TestCase):
             account_id=account_id,
             idempotency_key="telegram:42:7005",
             report_payload=report,
+            request_fingerprint="vehicle-a",
         )
         recovered = get_charged_report(
             account_id=account_id,
@@ -90,7 +93,9 @@ class TelegramAccountTests(unittest.TestCase):
             account_id=account_id,
             idempotency_key="telegram:42:7005",
             report_payload={"report": {"wrong": True}},
+            request_fingerprint="vehicle-b",
         )
+        self.assertTrue(duplicate["idempotency_conflict"])
         self.assertEqual(charge["balance"]["total_checks"], 0)
         self.assertEqual(recovered["report_payload"], report)
         self.assertEqual(duplicate["report_payload"], report)
@@ -137,6 +142,27 @@ class TelegramAccountTests(unittest.TestCase):
         self.assertEqual(api_call.call_args_list[0].args[0], "sendMessage")
         self.assertEqual(api_call.call_args_list[1].args[0], "sendMessage")
         self.assertIsNotNone(get_telegram_account(telegram_user_id=555))
+
+    def test_telegram_delivery_progress_is_persisted_and_monotonic(self):
+        update_id = 7010
+        self.assertTrue(claim_telegram_update(update_id=update_id))
+        save_telegram_delivery_progress(update_id=update_id, delivered_chunks=2)
+        save_telegram_delivery_progress(update_id=update_id, delivered_chunks=1)
+        self.assertEqual(get_telegram_delivery_progress(update_id=update_id), 2)
+
+    def test_telegram_429_waits_and_resumes_delivery(self):
+        update_id = 7011
+        self.assertTrue(claim_telegram_update(update_id=update_id))
+        token = _CURRENT_UPDATE_ID.set(update_id)
+        try:
+            with patch("backend.telegram_bot._api_call", side_effect=[TelegramRetryAfter(3), {"ok": True}]) as api_call:
+                with patch("backend.telegram_bot.time.sleep") as sleep:
+                    send_message(560, "hello")
+            self.assertEqual(api_call.call_count, 2)
+            sleep.assert_any_call(3)
+            self.assertEqual(get_telegram_delivery_progress(update_id=update_id), 1)
+        finally:
+            _CURRENT_UPDATE_ID.reset(token)
 
     def test_public_registration_cannot_claim_reserved_telegram_email(self):
         with self.assertRaises(ValueError):
