@@ -22,6 +22,7 @@ except ImportError:
         get_or_create_telegram_account,
         get_telegram_account,
         get_telegram_update_response,
+        register_account,
     )
     from telegram_bot import process_update
 
