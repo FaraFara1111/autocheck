@@ -278,6 +278,16 @@ raise SystemExit(1)
                 now=fixed_now + timedelta(seconds=121),
             )
 
+        with self.assertRaises(abuse_controls.ProviderRequestUncertain):
+            abuse_controls.reserve_provider_spend(
+                request_id="active-lease",
+                request_hash="active-hash",
+                amount_minor=210,
+                daily_cap_minor=420,
+                total_cap_minor=420,
+                now=fixed_now + timedelta(seconds=121),
+            )
+
     def test_timeout_reservation_remains_counted_conservatively(self):
         abuse_controls.reserve_provider_spend(
             request_id="uncertain-provider-timeout",
