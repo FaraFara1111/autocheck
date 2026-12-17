@@ -619,13 +619,18 @@ class FullReportIdempotencyTests(unittest.TestCase):
         self.assertEqual(first["status"], "claimed")
         self.assertEqual(second["status"], "claimed")
 
-    def test_keyless_full_report_request_is_rejected(self):
-        # A keyless request cannot be retried safely after a lost response.
-        response = self._request(None)
-        self.assertEqual(response["status_code"], 426)
-        self.assertIn("Обновите AutoCheck", response["json"]["detail"])
-        self.assertEqual(self.provider.calls, 0)
-        self.assertEqual(self._balance(), 3)
+    def test_keyless_legacy_full_report_uses_durable_purchase_slot(self):
+        # Legacy APKs omit the header; backend resolves them through the same
+        # account+vehicle slot as /prepare, so retries replay instead of charging twice.
+        with patch.object(main, "get_provider", return_value=self.provider):
+            first = self._request(None)
+            retry = self._request(None)
+
+        self.assertEqual(first["status_code"], 200)
+        self.assertEqual(retry["status_code"], 200)
+        self.assertEqual(retry["json"], first["json"])
+        self.assertEqual(self.provider.calls, 1)
+        self.assertEqual(self._balance(), 2)
 
     def test_malformed_idempotency_key_is_rejected(self):
         malformed = self._request("not a valid key")
