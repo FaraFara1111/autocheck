@@ -165,6 +165,31 @@ class FullReportIdempotencyTests(unittest.TestCase):
         self.assertEqual(result["status_code"], 502)
         self.assertEqual(self._balance(), 3)
 
+    def test_null_report_section_is_not_billable(self):
+        self.provider = self._provider(
+            report={"Task": {"Status": 1}, "probeg": None}
+        )
+        with patch.object(main, "get_provider", return_value=self.provider):
+            result = self._request("null-report-section")
+
+        self.assertEqual(result["status_code"], 502)
+        self.assertEqual(self.provider.calls, 1)
+        self.assertEqual(self._balance(), 3)
+
+    def test_request_params_metadata_cannot_masquerade_as_report_section(self):
+        self.provider = self._provider(
+            report={
+                "Task": {"Status": 1},
+                "RequestParams": {"mileage": []},
+            }
+        )
+        with patch.object(main, "get_provider", return_value=self.provider):
+            result = self._request("metadata-only-report")
+
+        self.assertEqual(result["status_code"], 502)
+        self.assertEqual(self.provider.calls, 1)
+        self.assertEqual(self._balance(), 3)
+
     def test_completed_report_with_empty_recognized_section_is_billable_not_found(self):
         self.provider = self._provider(
             report={"Task": {"Status": 1}, "probeg": {"error": False, "result": []}}
