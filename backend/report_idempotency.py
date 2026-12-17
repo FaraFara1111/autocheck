@@ -337,6 +337,8 @@ def complete_report_request(
             return {"status": "missing"}
         if row["status"] == "completed":
             db.commit()
+            if row["response_json"] is None:
+                return {"status": "expired"}
             return {
                 "status": "completed",
                 "response": json.loads(row["response_json"]),
