@@ -550,6 +550,7 @@ def complete_report_request(
 
     with _connect() as db:
         _ensure_storage(db)
+        _ensure_purchase_slot_storage(db)
         _create_charge_storage(db)
         db.execute("BEGIN IMMEDIATE")
         row = db.execute(
