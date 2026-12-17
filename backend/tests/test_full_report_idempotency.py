@@ -309,6 +309,7 @@ class FullReportIdempotencyTests(unittest.TestCase):
         self.assertEqual(self._balance(), 1)
 
     # Regression guard for cross-tab replay while a paid refresh is pending.
+# The pending key is promoted only by the transaction that claims it.
     def test_pending_refresh_keeps_normal_replay_on_old_paid_key_until_claimed(self):
         request_hash = report_request_hash(vin=VIN, plate=None)
         old_key = prepare_report_idempotency_key(
