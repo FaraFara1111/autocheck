@@ -189,7 +189,7 @@ class AuthApi {
     String? vin,
     String? plate,
   }) async {
-    final resolvedAccountId = accountId ?? await _storage.read(key: _accountIdKey);
+    final resolvedAccountId = accountId ?? await _readAccountId();
     if (resolvedAccountId == null || resolvedAccountId.isEmpty) return;
     await _storage.delete(
       key: _fullReportKeyStorageName(resolvedAccountId, vin, plate),
