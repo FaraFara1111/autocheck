@@ -412,7 +412,7 @@ def check_car(
     channel = "telegram" if http_request.scope.get("autocheck_channel") == "telegram" else "http"
     # Preserve the original HTTP idempotency namespace so deployments do not
     # lose cached results or uncertain reservations created before Telegram.
-    request_identity = f"telegram:{key}" if channel == "telegram" else key
+    request_identity = f"telegram\x00{key}" if channel == "telegram" else key
     request_id = hashlib.sha256(request_identity.encode("utf-8")).hexdigest()
     request_payload = json.dumps(
         {"vin": car.vin, "plate": car.plate},
