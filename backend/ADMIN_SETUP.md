@@ -2,30 +2,32 @@
 
 ## Server configuration
 
-Set the environment variable on the backend host (not in the Git repository):
+Set the immutable account ID of the already registered owner account in the backend environment:
 
 ```text
-AUTOCHECK_ADMIN_EMAIL=the-owner-email@example.com
+AUTOCHECK_ADMIN_ACCOUNT_ID=the-owner-account-id
 ```
 
-Use the exact email of the already registered owner account, in lowercase, then restart/redeploy the backend. The API compares this value with the email attached to the authenticated server session. Do not accept an admin flag or role from the mobile app.
+`AUTOCHECK_ADMIN_EMAIL` may remain set as an informational contact value, but it does not grant administrator access. The API compares the authenticated session's `account_id` with `AUTOCHECK_ADMIN_ACCOUNT_ID`; matching an email address is not sufficient.
 
-If the variable is missing, every account remains a regular user and all /admin routes return HTTP 403.
+To obtain the owner account ID, sign in with the owner's account and read the `account_id` field from `GET /auth/me`. Set that exact value in Dada Cloud secrets/environment and restart the backend.
+
+If `AUTOCHECK_ADMIN_ACCOUNT_ID` is missing, every account remains a regular user and all `/admin` routes return HTTP 403. Do not accept an admin flag or role from the mobile app.
 
 ## Admin API
 
-All endpoints require the normal bearer token of the owner account:
+All endpoints require the normal bearer token of the trusted owner account:
 
 - `GET /admin/overview` — user and wallet statistics plus recent ledger operations.
 - `GET /admin/users` — paginated user list and check balances.
-- `POST /admin/wallet/adjust` — manually add or subtract paid/gift checks. Requires email, bucket (`paid_checks` or `gift_checks`), integer delta, and reason.
-- `POST /admin/promocodes` — create a promo code with gifted checks and optional activation limit / expiry.
+- `POST /admin/wallet/adjust` — manually add or subtract paid/gift checks.
+- `POST /admin/promocodes` — create promo codes with gifted checks and optional limits/expiry.
 
 The Flutter account screen displays the admin panel entry only when `GET /auth/me` returns `is_admin: true`. The server independently checks every admin request; hiding the screen is not the security boundary.
 
-## Important production notes
+## Production notes
 
-- Configure this variable only in the hosting provider's environment/secrets settings.
-- Keep the SQLite database persistent across deploys and backups enabled.
+- Configure the trusted account ID only in hosting secrets/environment.
+- Never grant admin privileges by email alone.
 - Email ownership verification and password reset are still required before public launch.
-- Payment provider integration is separate: manual wallet adjustments do not collect real money.
+- Payment provider integration and wallet adjustments are separate operations.
