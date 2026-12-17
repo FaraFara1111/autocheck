@@ -17,6 +17,8 @@ except ImportError:
 
 IDEMPOTENCY_KEY_PATTERN = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 PROCESSING_LEASE = timedelta(minutes=15)
+MAX_ACCOUNT_PURCHASE_RECORDS = 5_000
+MAX_GLOBAL_PURCHASE_RECORDS = 100_000
 
 
 def validate_idempotency_key(key: str | None) -> str:
@@ -91,6 +93,16 @@ def prepare_report_idempotency_key(
         if row is not None:
             db.commit()
             return row["idempotency_key"]
+        account_slots = db.execute(
+            "SELECT COUNT(*) AS count FROM full_report_purchase_slots WHERE account_id = ?",
+            (account_id,),
+        ).fetchone()["count"]
+        total_slots = db.execute(
+            "SELECT COUNT(*) AS count FROM full_report_purchase_slots"
+        ).fetchone()["count"]
+        if account_slots >= MAX_ACCOUNT_PURCHASE_RECORDS or total_slots >= MAX_GLOBAL_PURCHASE_RECORDS:
+            db.commit()
+            raise RuntimeError("Достигнут лимит хранения ключей покупок; требуется обслуживание")
         key = uuid.uuid4().hex
         db.execute(
             """
@@ -199,6 +211,16 @@ def claim_report_request(
         ).fetchone()
 
         if row is None:
+            account_requests = db.execute(
+                "SELECT COUNT(*) AS count FROM full_report_requests WHERE account_id = ?",
+                (account_id,),
+            ).fetchone()["count"]
+            total_requests = db.execute(
+                "SELECT COUNT(*) AS count FROM full_report_requests"
+            ).fetchone()["count"]
+            if account_requests >= MAX_ACCOUNT_PURCHASE_RECORDS or total_requests >= MAX_GLOBAL_PURCHASE_RECORDS:
+                db.commit()
+                return {"status": "quota_exceeded"}
             db.execute(
                 """
                 INSERT INTO full_report_requests
