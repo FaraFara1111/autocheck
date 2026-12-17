@@ -50,7 +50,6 @@ except ImportError:
         claim_report_request,
         complete_report_request,
         fail_report_request,
-        release_report_request,
         validate_idempotency_key,
     )
     from vin_decoder import decode_vin_with_nhtsa
@@ -84,6 +83,7 @@ app.add_middleware(
     allow_credentials=False,
     allow_methods=["GET", "POST"],
     allow_headers=["Authorization", "Content-Type", "Idempotency-Key"],
+    expose_headers=["X-AutoCheck-Idempotency-Terminal"],
 )
 
 bearer_scheme = HTTPBearer(auto_error=False)
