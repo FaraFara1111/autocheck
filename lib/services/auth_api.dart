@@ -117,6 +117,7 @@ class AuthApi {
       return <String, dynamic>{
         ...result,
         '_autocheck_account_id': accountId,
+        '_autocheck_session_token': token,
         '_autocheck_idempotency_key': idempotencyKey,
         '_autocheck_vin': vin,
         '_autocheck_plate': plate,
