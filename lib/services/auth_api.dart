@@ -125,7 +125,9 @@ class AuthApi {
     if (existingLoad != null) return existingLoad;
     final load = _createOrReadPendingFullReportKey(storageKey);
     _pendingKeyLoads[storageKey] = load;
-    return load.whenComplete(() => _pendingKeyLoads.remove(storageKey));
+    return load.whenComplete(() {
+      _pendingKeyLoads.remove(storageKey);
+    });
   }
 
   static Future<String> _createOrReadPendingFullReportKey(String storageKey) async {
