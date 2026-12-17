@@ -1,0 +1,340 @@
+"""Tests for persisted idempotency of full-report purchases."""
+import tempfile
+import threading
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from unittest.mock import patch
+
+from fastapi import HTTPException
+from starlette.requests import Request
+
+try:
+    from backend import main, wallet
+    from backend.providers.base import ProviderError
+    from backend.report_idempotency import claim_report_request, complete_report_request, fail_report_request
+except ImportError:
+    import main
+    import wallet
+    from providers.base import ProviderError
+    from report_idempotency import claim_report_request, complete_report_request, fail_report_request
+
+
+ACCOUNT = {"account_id": "account-1", "email": "owner@example.com"}
+VIN = "Y4K8844WXKB001247"
+
+
+class FullReportIdempotencyTests(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.original_db_path = wallet.DB_PATH
+        wallet.DB_PATH = Path(self.temp_dir.name) / "test.sqlite3"
+        wallet.initialize_wallet_storage()
+        with wallet._connect() as db:
+            db.execute(
+                """
+                INSERT INTO wallets (account_id, paid_checks, gift_checks, updated_at)
+                VALUES (?, 3, 0, '2026-01-01T00:00:00+00:00')
+                """,
+                (ACCOUNT["account_id"],),
+            )
+        self.provider = self._provider()
+
+    def tearDown(self):
+        wallet.DB_PATH = self.original_db_path
+        self.temp_dir.cleanup()
+
+    @staticmethod
+    def _provider(*, report=None, error=None, entered=None, release=None):
+        class FakeProvider:
+            calls = 0
+
+            def get_report(self, *, vin=None, plate=None):
+                self.calls += 1
+                if entered is not None:
+                    entered.set()
+                    if not release.wait(timeout=5):
+                        raise TimeoutError("test provider was not released")
+                if error is not None:
+                    raise error
+                return {
+                    "provider": "apipoint",
+                    "vin": vin,
+                    "plate": plate,
+                    "price": "180.00",
+                    "report": report if report is not None else {
+                        "probeg": {"error": False, "result": {"mileage": 120000}}
+                    },
+                }
+
+        return FakeProvider()
+
+    def _request(self, key, *, vin=VIN):
+        request = Request({
+            "type": "http",
+            "method": "POST",
+            "path": "/check-car/full",
+            "headers": [],
+            "client": ("127.0.0.1", 12345),
+        })
+        try:
+            response = main.check_car_full(
+                car=main.CarRequest(vin=vin),
+                http_request=request,
+                idempotency_key=key,
+                account=ACCOUNT,
+            )
+            return {"status_code": 200, "json": response, "headers": {}}
+        except HTTPException as error:
+            return {
+                "status_code": error.status_code,
+                "json": {"detail": error.detail},
+                "headers": error.headers or {},
+            }
+
+    def _balance(self):
+        return wallet.get_wallet_balance(account_id=ACCOUNT["account_id"])["total_checks"]
+
+    def test_same_key_replays_saved_result_without_second_provider_call_or_charge(self):
+        with patch.object(main, "get_provider", return_value=self.provider):
+            first = self._request("purchase-1")
+            retry = self._request("purchase-1")
+
+        self.assertEqual(first["status_code"], 200)
+        self.assertEqual(retry["status_code"], 200)
+        self.assertEqual(retry["json"], first["json"])
+        self.assertEqual(self.provider.calls, 1)
+        self.assertEqual(self._balance(), 2)
+
+    def test_concurrent_duplicate_does_not_call_provider_twice_and_can_replay(self):
+        entered = threading.Event()
+        release = threading.Event()
+        self.provider = self._provider(entered=entered, release=release)
+        with patch.object(main, "get_provider", return_value=self.provider):
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                first_future = pool.submit(self._request, "concurrent-purchase")
+                self.assertTrue(entered.wait(timeout=5))
+                duplicate = self._request("concurrent-purchase")
+                self.assertEqual(duplicate["status_code"], 409)
+                self.assertEqual(duplicate["headers"]["Retry-After"], "2")
+                release.set()
+                first = first_future.result(timeout=5)
+                retry = self._request("concurrent-purchase")
+
+        self.assertEqual(first["status_code"], 200)
+        self.assertEqual(retry["status_code"], 200)
+        self.assertEqual(retry["json"], first["json"])
+        self.assertEqual(self.provider.calls, 1)
+        self.assertEqual(self._balance(), 2)
+
+    def test_provider_error_is_persisted_and_never_charged(self):
+        self.provider = self._provider(error=ProviderError("supplier unavailable"))
+        with patch.object(main, "get_provider", return_value=self.provider):
+            first = self._request("failed-purchase")
+            retry = self._request("failed-purchase")
+
+        self.assertEqual(first["status_code"], 502)
+        self.assertEqual(retry["status_code"], 502)
+        self.assertEqual(retry["json"], first["json"])
+        self.assertEqual(first["headers"]["X-AutoCheck-Idempotency-Terminal"], "true")
+        self.assertEqual(retry["headers"]["X-AutoCheck-Idempotency-Terminal"], "true")
+        self.assertEqual(self.provider.calls, 1)
+        self.assertEqual(self._balance(), 3)
+
+    def test_lost_lease_failure_is_not_reported_as_terminal(self):
+        self.provider = self._provider(error=ProviderError("late supplier failure"))
+        with patch.object(main, "get_provider", return_value=self.provider), patch.object(
+            main, "fail_report_request", return_value={"status": "processing"}
+        ):
+            result = self._request("lease-lost-failure")
+
+        self.assertEqual(result["status_code"], 409)
+        self.assertNotIn("X-AutoCheck-Idempotency-Terminal", result["headers"])
+        self.assertEqual(self._balance(), 3)
+
+    def test_incomplete_report_is_persisted_and_never_charged(self):
+        self.provider = self._provider(report={"Task": {"Status": 1}})
+        with patch.object(main, "get_provider", return_value=self.provider):
+            first = self._request("incomplete-purchase")
+            retry = self._request("incomplete-purchase")
+
+        self.assertEqual(first["status_code"], 502)
+        self.assertEqual(retry["status_code"], 502)
+        self.assertEqual(self.provider.calls, 1)
+        self.assertEqual(self._balance(), 3)
+
+    def test_error_only_report_sections_are_not_charged(self):
+        self.provider = self._provider(
+            report={
+                "owners": {"error": True, "message": "source unavailable"},
+                "Task": {"Status": 1},
+            }
+        )
+        with patch.object(main, "get_provider", return_value=self.provider):
+            result = self._request("error-only-purchase")
+
+        self.assertEqual(result["status_code"], 502)
+        self.assertEqual(self._balance(), 3)
+
+    def test_null_report_section_is_not_billable(self):
+        self.provider = self._provider(
+            report={"Task": {"Status": 1}, "probeg": None}
+        )
+        with patch.object(main, "get_provider", return_value=self.provider):
+            result = self._request("null-report-section")
+
+        self.assertEqual(result["status_code"], 502)
+        self.assertEqual(self.provider.calls, 1)
+        self.assertEqual(self._balance(), 3)
+
+    def test_request_params_metadata_cannot_masquerade_as_report_section(self):
+        self.provider = self._provider(
+            report={
+                "Task": {"Status": 1},
+                "RequestParams": {"mileage": []},
+            }
+        )
+        with patch.object(main, "get_provider", return_value=self.provider):
+            result = self._request("metadata-only-report")
+
+        self.assertEqual(result["status_code"], 502)
+        self.assertEqual(self.provider.calls, 1)
+        self.assertEqual(self._balance(), 3)
+
+    def test_completed_report_with_empty_recognized_section_is_billable_not_found(self):
+        self.provider = self._provider(
+            report={"Task": {"Status": 1}, "probeg": {"error": False, "result": []}}
+        )
+        with patch.object(main, "get_provider", return_value=self.provider):
+            result = self._request("completed-empty-section")
+
+        self.assertEqual(result["status_code"], 200)
+        self.assertEqual(result["json"]["report"]["sections"]["mileage"]["status"], "not_found")
+        self.assertEqual(self.provider.calls, 1)
+        self.assertEqual(self._balance(), 2)
+
+    def test_stale_owner_cannot_persist_terminal_failure_after_lease_transfer(self):
+        first = claim_report_request(
+            account_id=ACCOUNT["account_id"],
+            idempotency_key="stale-failure",
+            request_hash="request-hash",
+        )
+        with wallet._connect() as db:
+            db.execute(
+                """
+                UPDATE full_report_requests
+                SET lease_expires_at = '2020-01-01T00:00:00+00:00'
+                WHERE account_id = ? AND idempotency_key = ?
+                """,
+                (ACCOUNT["account_id"], "stale-failure"),
+            )
+        replacement = claim_report_request(
+            account_id=ACCOUNT["account_id"],
+            idempotency_key="stale-failure",
+            request_hash="request-hash",
+        )
+        outcome = fail_report_request(
+            account_id=ACCOUNT["account_id"],
+            idempotency_key="stale-failure",
+            owner_token=first["owner_token"],
+            error_status=502,
+            error_detail="stale error",
+        )
+        self.assertEqual(replacement["status"], "claimed")
+        self.assertEqual(outcome["status"], "processing")
+        with wallet._connect() as db:
+            row = db.execute(
+                """
+                SELECT status, owner_token FROM full_report_requests
+                WHERE account_id = ? AND idempotency_key = ?
+                """,
+                (ACCOUNT["account_id"], "stale-failure"),
+            ).fetchone()
+        self.assertEqual(row["status"], "processing")
+        self.assertEqual(row["owner_token"], replacement["owner_token"])
+        self.assertEqual(self._balance(), 3)
+
+    def test_different_keys_create_distinct_purchases(self):
+        with patch.object(main, "get_provider", return_value=self.provider):
+            first = self._request("purchase-a")
+            second = self._request("purchase-b")
+
+        self.assertEqual(first["status_code"], 200)
+        self.assertEqual(second["status_code"], 200)
+        self.assertEqual(self.provider.calls, 2)
+        self.assertEqual(self._balance(), 1)
+
+    def test_same_key_cannot_be_reused_for_another_vehicle(self):
+        with patch.object(main, "get_provider", return_value=self.provider):
+            first = self._request("purchase-bound-to-vin")
+            conflict = self._request("purchase-bound-to-vin", vin="1HGCM82633A004352")
+
+        self.assertEqual(first["status_code"], 200)
+        self.assertEqual(conflict["status_code"], 409)
+        self.assertEqual(self.provider.calls, 1)
+        self.assertEqual(self._balance(), 2)
+
+    def test_expired_processing_claim_can_be_recovered_safely(self):
+        first = claim_report_request(
+            account_id=ACCOUNT["account_id"],
+            idempotency_key="recoverable-purchase",
+            request_hash="request-hash",
+        )
+        with wallet._connect() as db:
+            db.execute(
+                """
+                UPDATE full_report_requests
+                SET lease_expires_at = '2020-01-01T00:00:00+00:00'
+                WHERE account_id = ? AND idempotency_key = ?
+                """,
+                (ACCOUNT["account_id"], "recoverable-purchase"),
+            )
+
+        recovered = claim_report_request(
+            account_id=ACCOUNT["account_id"],
+            idempotency_key="recoverable-purchase",
+            request_hash="request-hash",
+        )
+        self.assertEqual(recovered["status"], "claimed")
+        self.assertNotEqual(first["owner_token"], recovered["owner_token"])
+
+        stale = complete_report_request(
+            account_id=ACCOUNT["account_id"],
+            idempotency_key="recoverable-purchase",
+            owner_token=first["owner_token"],
+            response={"status": "full"},
+        )
+        self.assertEqual(stale["status"], "lease_lost")
+        self.assertEqual(self._balance(), 3)
+
+    def test_idempotency_keys_are_scoped_to_the_authenticated_account(self):
+        first = claim_report_request(
+            account_id="account-1",
+            idempotency_key="shared-key",
+            request_hash="same-request",
+        )
+        second = claim_report_request(
+            account_id="account-2",
+            idempotency_key="shared-key",
+            request_hash="same-request",
+        )
+        self.assertEqual(first["status"], "claimed")
+        self.assertEqual(second["status"], "claimed")
+
+    def test_legacy_client_without_key_remains_compatible(self):
+        # Older installed apps did not send Idempotency-Key. Keep them working;
+        # new clients always send a stable key and get durable replay protection.
+        with patch.object(main, "get_provider", return_value=self.provider):
+            response = self._request(None)
+        self.assertEqual(response["status_code"], 200)
+        self.assertEqual(self.provider.calls, 1)
+        self.assertEqual(self._balance(), 2)
+
+    def test_malformed_idempotency_key_is_rejected(self):
+        malformed = self._request("not a valid key")
+        self.assertEqual(malformed["status_code"], 400)
+        self.assertEqual(self._balance(), 3)
+
+
+if __name__ == "__main__":
+    unittest.main()
