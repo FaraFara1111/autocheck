@@ -308,6 +308,102 @@ class FullReportIdempotencyTests(unittest.TestCase):
         self.assertEqual(second["response"]["report"]["version"], 2)
         self.assertEqual(self._balance(), 1)
 
+    def test_pending_refresh_keeps_normal_replay_on_old_paid_key_until_claimed(self):
+        request_hash = report_request_hash(vin=VIN, plate=None)
+        old_key = prepare_report_idempotency_key(
+            account_id=ACCOUNT["account_id"],
+            request_hash=request_hash,
+        )
+        first_claim = claim_report_request(
+            account_id=ACCOUNT["account_id"],
+            idempotency_key=old_key,
+            request_hash=request_hash,
+        )
+        first = complete_report_request(
+            account_id=ACCOUNT["account_id"],
+            idempotency_key=old_key,
+            owner_token=first_claim["owner_token"],
+            response={"status": "full", "report": {"version": 1}},
+        )
+
+        pending_key = prepare_report_idempotency_key(
+            account_id=ACCOUNT["account_id"],
+            request_hash=request_hash,
+            force_refresh=True,
+        )
+        self.assertNotEqual(pending_key, old_key)
+
+        # A normal tab must still replay the previous paid report while the
+        # refresh is only prepared and has not yet been claimed.
+        self.assertEqual(
+            prepare_report_idempotency_key(
+                account_id=ACCOUNT["account_id"],
+                request_hash=request_hash,
+            ),
+            old_key,
+        )
+        replay = claim_report_request(
+            account_id=ACCOUNT["account_id"],
+            idempotency_key=old_key,
+            request_hash=request_hash,
+        )
+        self.assertEqual(replay["status"], "completed")
+        self.assertEqual(replay["response"], first["response"])
+        self.assertEqual(self._balance(), 2)
+
+        refresh_claim = claim_report_request(
+            account_id=ACCOUNT["account_id"],
+            idempotency_key=pending_key,
+            request_hash=request_hash,
+        )
+        self.assertEqual(refresh_claim["status"], "claimed")
+        with wallet._connect() as db:
+            slot = db.execute(
+                "SELECT idempotency_key, pending_refresh_key FROM full_report_purchase_slots WHERE account_id = ? AND request_hash = ?",
+                (ACCOUNT["account_id"], request_hash),
+            ).fetchone()
+        self.assertEqual(slot["idempotency_key"], pending_key)
+        self.assertIsNone(slot["pending_refresh_key"])
+
+        refreshed = complete_report_request(
+            account_id=ACCOUNT["account_id"],
+            idempotency_key=pending_key,
+            owner_token=refresh_claim["owner_token"],
+            response={"status": "full", "report": {"version": 2}},
+        )
+        self.assertEqual(refreshed["response"]["report"]["version"], 2)
+        self.assertEqual(self._balance(), 1)
+
+    def test_concurrent_refresh_prepares_reuse_one_pending_key(self):
+        request_hash = report_request_hash(vin=VIN, plate=None)
+        old_key = prepare_report_idempotency_key(
+            account_id=ACCOUNT["account_id"],
+            request_hash=request_hash,
+        )
+        claim = claim_report_request(
+            account_id=ACCOUNT["account_id"],
+            idempotency_key=old_key,
+            request_hash=request_hash,
+        )
+        complete_report_request(
+            account_id=ACCOUNT["account_id"],
+            idempotency_key=old_key,
+            owner_token=claim["owner_token"],
+            response={"status": "full", "report": {"version": 1}},
+        )
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            keys = list(pool.map(
+                lambda _: prepare_report_idempotency_key(
+                    account_id=ACCOUNT["account_id"],
+                    request_hash=request_hash,
+                    force_refresh=True,
+                ),
+                range(16),
+            ))
+        self.assertEqual(len(set(keys)), 1)
+        self.assertNotEqual(keys[0], old_key)
+        self.assertEqual(self._balance(), 2)
+
     def test_expired_completed_payload_rotates_to_fresh_key_without_losing_tombstone(self):
         request_hash = report_request_hash(vin=VIN, plate=None)
         old_key = prepare_report_idempotency_key(
