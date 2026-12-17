@@ -12,7 +12,7 @@ from starlette.requests import Request
 try:
     from backend import main, wallet
     from backend.providers.base import ProviderError
-    from backend.report_idempotency import (claim_report_request, complete_report_request, fail_report_request, report_request_hash, prepare_report_idempotency_key, acknowledge_report_idempotency_key)
+    from backend.report_idempotency import (claim_report_request, complete_report_request, fail_report_request, report_request_hash, prepare_report_idempotency_key, acknowledge_report_idempotency_key, release_report_request)
 except ImportError:
     import main
     import wallet
@@ -228,6 +228,27 @@ class FullReportIdempotencyTests(unittest.TestCase):
             request_hash=request_hash,
         )
         self.assertEqual(replay["status"], "expired")
+        self.assertEqual(self._balance(), 2)
+
+    def test_release_lost_race_returns_completed_purchase_instead_of_stale_402(self):
+        claim = claim_report_request(
+            account_id=ACCOUNT["account_id"],
+            idempotency_key="balance-release-race",
+            request_hash=report_request_hash(vin=VIN, plate=None),
+        )
+        expected = complete_report_request(
+            account_id=ACCOUNT["account_id"],
+            idempotency_key="balance-release-race",
+            owner_token=claim["owner_token"],
+            response={"status": "full", "report": {"ok": True}},
+        )
+        outcome = release_report_request(
+            account_id=ACCOUNT["account_id"],
+            idempotency_key="balance-release-race",
+            owner_token=claim["owner_token"],
+        )
+        self.assertEqual(outcome["status"], "completed")
+        self.assertEqual(outcome["response"], expected["response"])
         self.assertEqual(self._balance(), 2)
 
     def test_zero_balance_is_retryable_after_top_up_without_provider_call(self):
