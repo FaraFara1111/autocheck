@@ -366,6 +366,9 @@ def _handle_message(message: dict[str, Any], update_id: int) -> None:
                 http_request=request,
                 account=account,
                 idempotency_key=f"telegram:{user_id}:{update_id}",
+                # Direct Python calls do not pass through FastAPI dependency
+                # resolution; override Header's sentinel default explicitly.
+                idempotency_key_header=None,
             )
         except Exception as error:
             detail = getattr(error, "detail", None) or "Не удалось получить полный отчёт."
