@@ -201,11 +201,11 @@ def _format_full(result: dict[str, Any]) -> str:
     report = result.get("report")
     if not isinstance(report, dict):
         lines.append(json.dumps(result, ensure_ascii=False, default=str))
-        return "\\n".join(lines)
+        return "\n".join(lines)
 
     vehicle = report.get("vehicle")
     if isinstance(vehicle, dict):
-        lines.append("\\nАвтомобиль:")
+        lines.append("\nАвтомобиль:")
         for key, value in vehicle.items():
             if value not in (None, "", [], {}):
                 lines.append(f"  {key}: {json.dumps(value, ensure_ascii=False, default=str)}")
@@ -215,11 +215,11 @@ def _format_full(result: dict[str, Any]) -> str:
         for section_name, section in sections.items():
             if not isinstance(section, dict):
                 if section not in (None, "", [], {}):
-                    lines.append(f"\\n{section_name}: {json.dumps(section, ensure_ascii=False, default=str)}")
+                    lines.append(f"\n{section_name}: {json.dumps(section, ensure_ascii=False, default=str)}")
                 continue
             status = section.get("status", "unknown")
             message = section.get("message", "")
-            lines.append(f"\\n{section_name}: {status}")
+            lines.append(f"\n{section_name}: {status}")
             if message:
                 lines.append(f"  {message}")
             if section.get("source"):
@@ -233,15 +233,15 @@ def _format_full(result: dict[str, Any]) -> str:
         # Keep compatibility with older or provider-specific report shapes.
         for key, value in report.items():
             if key not in {"generated_at"} and value not in (None, "", [], {}):
-                lines.append(f"\\n{key}: {json.dumps(value, ensure_ascii=False, default=str, indent=2)}")
+                lines.append(f"\n{key}: {json.dumps(value, ensure_ascii=False, default=str, indent=2)}")
     if report.get("generated_at"):
-        lines.append(f"\\nДата формирования: {report['generated_at']}")
+        lines.append(f"\nДата формирования: {report['generated_at']}")
     provider_raw = result.get("provider_raw")
     if isinstance(provider_raw, dict):
-        lines.append("\\nДополнительные исходные данные поставщика:")
+        lines.append("\nДополнительные исходные данные поставщика:")
         rendered_raw = json.dumps(provider_raw, ensure_ascii=False, default=str, indent=2)
         lines.extend(f"  {line}" for line in rendered_raw.splitlines())
-    return "\\n".join(lines)
+    return "\n".join(lines)
 
 def _handle_message(message: dict[str, Any], update_id: int) -> None:
     chat = message.get("chat") or {}
