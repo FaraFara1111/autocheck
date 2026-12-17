@@ -699,6 +699,11 @@ def check_car_full(
             detail="Для этого аккаунта уже выполняется полный отчёт; повторите позже с тем же ключом",
             headers={"Retry-After": "2"},
         )
+    if attempt_state == "insufficient_balance":
+        raise HTTPException(
+            status_code=402,
+            detail="Недостаточно проверок на балансе для полного отчёта",
+        )
     if attempt_state == "uncertain":
         raise HTTPException(
             status_code=424,
