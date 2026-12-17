@@ -172,9 +172,19 @@ def current_account(
     return account
 
 
+def is_admin_account(account: dict, configured_account_id: str | None = None) -> bool:
+    """Authorize the configured administrator by immutable account ID only."""
+    expected_id = (
+        os.getenv("AUTOCHECK_ADMIN_ACCOUNT_ID", "")
+        if configured_account_id is None
+        else configured_account_id
+    ).strip()
+    actual_id = str(account.get("account_id", "")).strip()
+    return bool(expected_id and actual_id and actual_id == expected_id)
+
+
 def require_admin(account=Depends(current_account)):
-    configured_email = os.getenv("AUTOCHECK_ADMIN_EMAIL", "").strip().lower()
-    if not configured_email or account["email"].strip().lower() != configured_email:
+    if not is_admin_account(account):
         raise HTTPException(status_code=403, detail="Доступ только для администратора")
     return account
 
@@ -270,7 +280,7 @@ def me(account=Depends(current_account)):
     return {
         "account_id": account["account_id"],
         "email": account["email"],
-        "is_admin": bool(os.getenv("AUTOCHECK_ADMIN_EMAIL", "").strip()) and account["email"].strip().lower() == os.getenv("AUTOCHECK_ADMIN_EMAIL", "").strip().lower(),
+        "is_admin": is_admin_account(account),
         "balance": get_wallet_balance(account_id=account["account_id"]),
     }
 
