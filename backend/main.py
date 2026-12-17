@@ -588,7 +588,7 @@ def acknowledge_full_report_key(
     http_request: Request,
     account=Depends(current_account),
 ):
-    """Retire a key only if it is still active and its report is terminal."""
+    """Acknowledge a terminal request without retiring a successful purchase key."""
     enforce_rate_limit(http_request, action="full_report_acknowledge", limit=10, window_seconds=300)
     try:
         key = validate_idempotency_key(payload.idempotency_key)
@@ -633,6 +633,12 @@ def check_car_full(
         idempotency_key=request_key,
         request_hash=request_hash,
     )
+    if request_state["status"] == "quota_exceeded":
+        raise HTTPException(
+            status_code=503,
+            detail="Временный лимит хранения операций достигнут. Обратитесь в поддержку.",
+            headers={"Retry-After": "3600"},
+        )
     if request_state["status"] == "completed":
         return request_state["response"]
     if request_state["status"] == "expired":
