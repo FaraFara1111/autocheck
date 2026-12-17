@@ -613,6 +613,14 @@ def check_car_full(
             error_status=status_code,
             error_detail=detail,
         )
+        if outcome.get("status") == "failed" and outcome.get("persisted_by_other_owner"):
+            # Another worker already stored the terminal result. Replay that
+            # exact outcome rather than returning this stale worker's error.
+            raise HTTPException(
+                status_code=outcome["error_status"],
+                detail=outcome["error_detail"],
+                headers={"X-AutoCheck-Idempotency-Terminal": "true"},
+            )
         if outcome.get("status") != "failed":
             # This worker lost its lease. Do not label an unpersisted failure
             # terminal; the client must retry with the same key.
