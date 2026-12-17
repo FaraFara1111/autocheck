@@ -263,6 +263,10 @@ async def telegram_webhook(
     # relying on token removal or webhook deletion.
     if os.getenv("AUTOCHECK_TELEGRAM_ENABLED", "true").strip().lower() not in {"1", "true", "yes", "on"}:
         raise HTTPException(status_code=503, detail="Telegram bot is temporarily disabled")
+    # Removing the bot token must also stop command execution: an old webhook
+    # can remain registered at Telegram after credentials are revoked.
+    if not os.getenv("TELEGRAM_BOT_TOKEN", "").strip():
+        raise HTTPException(status_code=503, detail="Telegram bot credentials are not configured")
     max_body_size = 1024 * 1024
     content_length = request.headers.get("content-length")
     if content_length is not None:
