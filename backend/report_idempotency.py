@@ -284,6 +284,44 @@ def claim_report_request(
     with _connect() as db:
         _ensure_storage(db)
         db.execute("BEGIN IMMEDIATE")
+        # Recover holds left behind by a worker that died after reserving a
+        # check. An expired lease means a retry is already allowed to take
+        # ownership; under this write lock no live owner can still complete
+        # the old request. Refund and terminalize atomically, exactly once.
+        expired_holds = db.execute(
+            """
+            SELECT r.account_id, r.idempotency_key
+            FROM full_report_requests AS r
+            WHERE r.status = 'processing'
+              AND r.lease_expires_at IS NOT NULL
+              AND r.lease_expires_at <= ?
+              AND EXISTS (
+                  SELECT 1 FROM wallet_check_reservations AS h
+                  WHERE h.account_id = r.account_id
+                    AND h.idempotency_key = r.idempotency_key
+              )
+            """,
+            (now,),
+        ).fetchall()
+        for expired in expired_holds:
+            _release_check_reservation_in_transaction(
+                db,
+                account_id=expired["account_id"],
+                idempotency_key=expired["idempotency_key"],
+                now=now,
+            )
+            db.execute(
+                """
+                UPDATE full_report_requests
+                SET status = 'failed', owner_token = NULL, lease_expires_at = NULL,
+                    error_status = 503,
+                    error_detail = 'Обработка прервалась. Проверка возвращена на баланс; повторите покупку.',
+                    updated_at = ?
+                WHERE account_id = ? AND idempotency_key = ?
+                  AND status = 'processing' AND lease_expires_at <= ?
+                """,
+                (now, expired["account_id"], expired["idempotency_key"], now),
+            )
         # Keep the idempotency tombstone indefinitely, but discard bulky
         # report payloads after 90 days. An expired key must never be treated
         # as a new purchase because that could charge the customer twice.
