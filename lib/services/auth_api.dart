@@ -1,6 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
-import 'dart:math';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
@@ -11,7 +9,6 @@ class AuthApi {
   static const FlutterSecureStorage _storage = FlutterSecureStorage();
   static const String _tokenKey = 'autocheck_access_token';
   static const String _accountIdKey = 'autocheck_account_id';
-  static final Map<String, Future<String>> _pendingKeyLoads = {};
   static final Map<String, Future<Map<String, dynamic>>> _fullReportRequests = {};
 
   static Future<String?> readToken() => _storage.read(key: _tokenKey);
@@ -67,39 +64,45 @@ class AuthApi {
       throw const AuthException('Сессия изменилась. Повторите запрос после входа в аккаунт');
     }
     await _storage.write(key: _accountIdKey, value: accountId);
-    final keyStorageName = _fullReportKeyStorageName(accountId, vin, plate);
-    final existingRequest = _fullReportRequests[keyStorageName];
+    final requestIdentity = _fullReportRequestIdentity(accountId, vin, plate);
+    final existingRequest = _fullReportRequests[requestIdentity];
     if (existingRequest != null) return existingRequest;
 
     final request = _performFullReport(
       token: token,
-      storageKey: keyStorageName,
       accountId: accountId,
       vin: vin,
       plate: plate,
     );
-    _fullReportRequests[keyStorageName] = request;
+    _fullReportRequests[requestIdentity] = request;
     try {
       return await request;
     } finally {
-      if (identical(_fullReportRequests[keyStorageName], request)) {
-        _fullReportRequests.remove(keyStorageName);
+      if (identical(_fullReportRequests[requestIdentity], request)) {
+        _fullReportRequests.remove(requestIdentity);
       }
     }
   }
 
   static Future<Map<String, dynamic>> _performFullReport({
     required String token,
-    required String storageKey,
     required String accountId,
     String? vin,
     String? plate,
   }) async {
-    final idempotencyKey = await _pendingFullReportKey(storageKey);
+    // The backend owns the active key slot. Its SQLite transaction guarantees
+    // that every browser tab for this account/vehicle receives the same key.
+    final prepared = await _send(
+      'POST',
+      '/check-car/full/prepare',
+      token: token,
+      body: {'vin': vin, 'plate': plate},
+    );
+    final idempotencyKey = prepared['idempotency_key']?.toString();
+    if (idempotencyKey == null || idempotencyKey.isEmpty) {
+      throw const AuthException('Сервер не выдал ключ безопасной покупки');
+    }
     try {
-      // Keep the key after success until the UI confirms that it displayed
-      // the purchased report. A lost screen must be able to replay the same
-      // server-side purchase instead of creating a second charge.
       final result = await _send(
         'POST',
         '/check-car/full',
@@ -113,56 +116,54 @@ class AuthApi {
       return <String, dynamic>{
         ...result,
         '_autocheck_account_id': accountId,
-        '_autocheck_storage_key': storageKey,
+        '_autocheck_idempotency_key': idempotencyKey,
+        '_autocheck_vin': vin,
+        '_autocheck_plate': plate,
       };
     } on AuthException catch (error) {
-      // A gateway 502 or an unconfirmed response may arrive after the backend
-      // committed the charge. Preserve the key for all ambiguous outcomes.
+      // Release a durably stored terminal result. If this acknowledgement is
+      // lost, the next prepare returns the same key and this release is retried.
       if (error.terminalFailure) {
-        await _storage.delete(key: storageKey);
+        try {
+          await acknowledgeFullReport(
+            idempotencyKey: idempotencyKey,
+            vin: vin,
+            plate: plate,
+            token: token,
+          );
+        } catch (_) {
+          // Keep the backend slot; retrying the same key is always safe.
+        }
       }
       rethrow;
     }
   }
 
-  static String _fullReportKeyStorageName(
+  static String _fullReportRequestIdentity(
       String accountId, String? vin, String? plate) {
-    final vehicle = '${vin?.trim().toUpperCase() ?? ''}|'
-        '${plate?.replaceAll(' ', '').replaceAll('-', '').toUpperCase() ?? ''}';
-    final encodedAccount = base64Url.encode(utf8.encode(accountId));
-    return 'autocheck_full_report_${encodedAccount}_${base64Url.encode(utf8.encode(vehicle))}';
+    final normalizedVin = vin?.trim().toUpperCase() ?? '';
+    final normalizedPlate = plate?.toUpperCase().replaceAll(RegExp(r'[\\s-]'), '') ?? '';
+    return '$accountId|$normalizedVin|$normalizedPlate';
   }
 
-  static Future<String> _pendingFullReportKey(String storageKey) {
-    final existingLoad = _pendingKeyLoads[storageKey];
-    if (existingLoad != null) return existingLoad;
-    final load = _createOrReadPendingFullReportKey(storageKey);
-    _pendingKeyLoads[storageKey] = load;
-    return load.whenComplete(() {
-      _pendingKeyLoads.remove(storageKey);
-    });
-  }
-
-  static Future<String> _createOrReadPendingFullReportKey(String storageKey) async {
-    final existing = await _storage.read(key: storageKey);
-    if (existing != null && existing.isNotEmpty) return existing;
-
-    final random = Random.secure();
-    final bytes = List<int>.generate(16, (_) => random.nextInt(256));
-    bytes[6] = (bytes[6] & 0x0f) | 0x40;
-    bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    final hex = bytes.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join();
-    final key = '${hex.substring(0, 8)}-${hex.substring(8, 12)}-'
-        '${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
-    await _storage.write(key: storageKey, value: key);
-    return key;
-  }
-
-  static Future<void> acknowledgeFullReport({
-    required String storageKey,
+  static Future<bool> acknowledgeFullReport({
+    required String idempotencyKey,
+    required String? vin,
+    required String? plate,
+    required String token,
   }) async {
-    if (storageKey.isEmpty) return;
-    await _storage.delete(key: storageKey);
+    if (idempotencyKey.isEmpty) return false;
+    final result = await _send(
+      'POST',
+      '/check-car/full/acknowledge',
+      token: token,
+      body: {
+        'vin': vin,
+        'plate': plate,
+        'idempotency_key': idempotencyKey,
+      },
+    );
+    return result['acknowledged'] == true;
   }
 
   static Future<Map<String, dynamic>> me() async {
