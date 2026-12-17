@@ -365,7 +365,7 @@ def integrations_status():
 def check_car(
     car: CarRequest,
     http_request: Request,
-    idempotency_key: str = Header(..., alias="Idempotency-Key"),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ):
     """Free-to-user preliminary report guarded by durable provider-spend controls."""
 
