@@ -73,6 +73,7 @@ class TelegramAccountTests(unittest.TestCase):
 
     def test_full_report_header_idempotency_key_replays_without_second_charge(self):
         account_id = "telegram-header-idempotency-test"
+        wallet.initialize_wallet_storage()
         with wallet._connect() as db:
             db.execute(
                 "INSERT INTO wallets (account_id, paid_checks, gift_checks, updated_at) VALUES (?, 1, 0, 'now')",
