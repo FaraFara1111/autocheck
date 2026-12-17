@@ -138,6 +138,8 @@ class FullReportIdempotencyTests(unittest.TestCase):
         self.assertEqual(first["status_code"], 502)
         self.assertEqual(retry["status_code"], 502)
         self.assertEqual(retry["json"], first["json"])
+        self.assertEqual(first["headers"]["X-AutoCheck-Idempotency-Terminal"], "true")
+        self.assertEqual(retry["headers"]["X-AutoCheck-Idempotency-Terminal"], "true")
         self.assertEqual(self.provider.calls, 1)
         self.assertEqual(self._balance(), 3)
 
@@ -310,11 +312,17 @@ class FullReportIdempotencyTests(unittest.TestCase):
         self.assertEqual(first["status"], "claimed")
         self.assertEqual(second["status"], "claimed")
 
-    def test_missing_and_malformed_keys_are_rejected(self):
-        missing = self._request(None)
-        malformed = self._request("not a valid key")
+    def test_legacy_client_without_key_remains_compatible(self):
+        # Older installed apps did not send Idempotency-Key. Keep them working;
+        # new clients always send a stable key and get durable replay protection.
+        with patch.object(main, "get_provider", return_value=self.provider):
+            response = self._request(None)
+        self.assertEqual(response["status_code"], 200)
+        self.assertEqual(self.provider.calls, 1)
+        self.assertEqual(self._balance(), 2)
 
-        self.assertEqual(missing["status_code"], 400)
+    def test_malformed_idempotency_key_is_rejected(self):
+        malformed = self._request("not a valid key")
         self.assertEqual(malformed["status_code"], 400)
         self.assertEqual(self._balance(), 3)
 
