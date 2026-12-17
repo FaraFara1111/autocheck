@@ -609,11 +609,14 @@ def check_car_full(
     http_request: Request,
     account=Depends(current_account),
     idempotency_key: str | None = None,
+    idempotency_key_header: str | None = Header(default=None, alias="Idempotency-Key"),
 ):
     """Paid full report: call the provider only for an account with a check,
     and debit exactly one check only after a non-empty provider report arrives.
     """
-    charge_key = idempotency_key or str(uuid.uuid4())
+    if idempotency_key and idempotency_key_header and idempotency_key != idempotency_key_header:
+        raise HTTPException(status_code=400, detail="Заголовок и параметр Idempotency-Key не совпадают")
+    charge_key = idempotency_key_header or idempotency_key or str(uuid.uuid4())
     if not re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", charge_key):
         raise HTTPException(status_code=400, detail="Некорректный Idempotency-Key")
     request_fingerprint = hashlib.sha256(
