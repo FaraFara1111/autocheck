@@ -76,7 +76,10 @@ class AuthApi {
     );
     _fullReportRequests[keyStorageName] = request;
     try {
-      return await request;
+      final result = await request;
+      // Carry the owner identity with the result so a logout/account switch
+      // while the request is in flight cannot acknowledge another account's key.
+      return {...result, '_autocheck_account_id': accountId};
     } finally {
       if (identical(_fullReportRequests[keyStorageName], request)) {
         _fullReportRequests.remove(keyStorageName);
@@ -146,13 +149,14 @@ class AuthApi {
   }
 
   static Future<void> acknowledgeFullReport({
+    String? accountId,
     String? vin,
     String? plate,
   }) async {
-    final accountId = await _storage.read(key: _accountIdKey);
-    if (accountId == null || accountId.isEmpty) return;
+    final resolvedAccountId = accountId ?? await _storage.read(key: _accountIdKey);
+    if (resolvedAccountId == null || resolvedAccountId.isEmpty) return;
     await _storage.delete(
-      key: _fullReportKeyStorageName(accountId, vin, plate),
+      key: _fullReportKeyStorageName(resolvedAccountId, vin, plate),
     );
   }
 
