@@ -404,13 +404,21 @@ def check_car_full(
         raise
 
     def fail(status_code: int, detail: str) -> None:
-        fail_report_request(
+        outcome = fail_report_request(
             account_id=account_id,
             idempotency_key=request_key,
             owner_token=owner_token,
             error_status=status_code,
             error_detail=detail,
         )
+        if outcome.get("status") != "failed":
+            # The lease changed while this worker was running. The caller must
+            # retry with the same key to receive the new owner's saved result.
+            raise HTTPException(
+                status_code=409,
+                detail="Обработка запроса перешла другому процессу; повторите запрос с тем же ключом",
+                headers={"Retry-After": "2"},
+            )
 
     balance = get_wallet_balance(account_id=account_id)
     if balance["total_checks"] < 1:
