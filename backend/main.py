@@ -559,23 +559,28 @@ def check_car(
     return saved["response"]
 
 
+class ReportKeyPreparation(CarRequest):
+    force_refresh: bool = False
+
+
 class ReportKeyAcknowledgement(CarRequest):
     idempotency_key: str
 
 
 @app.post("/check-car/full/prepare")
 def prepare_full_report_key(
-    car: CarRequest,
+    payload: ReportKeyPreparation,
     http_request: Request,
     account=Depends(current_account),
 ):
-    """Return the shared active idempotency key for this account and vehicle."""
+    """Return the safe replay key, or rotate it for an explicit fresh report."""
     enforce_rate_limit(http_request, action="full_report_prepare", limit=10, window_seconds=300)
-    request_hash = report_request_hash(vin=car.vin, plate=car.plate)
+    request_hash = report_request_hash(vin=payload.vin, plate=payload.plate)
     try:
         key = prepare_report_idempotency_key(
             account_id=account["account_id"],
             request_hash=request_hash,
+            force_refresh=payload.force_refresh,
         )
     except InsufficientWalletBalanceError as error:
         raise HTTPException(status_code=402, detail=str(error)) from error
