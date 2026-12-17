@@ -101,6 +101,12 @@ class FullReportIdempotencyTests(unittest.TestCase):
             report_request_hash(vin="Y4K8844WXKB001247", plate=None),
         )
 
+    def test_report_request_hash_normalizes_plate_like_provider(self):
+        self.assertEqual(
+            report_request_hash(vin=None, plate=" А 123 ВС-77 "),
+            report_request_hash(vin=None, plate="А123ВС77"),
+        )
+
     def test_prepare_key_is_shared_across_concurrent_tabs(self):
         request_hash = report_request_hash(vin=VIN, plate=None)
         with ThreadPoolExecutor(max_workers=8) as pool:
