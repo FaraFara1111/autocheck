@@ -55,7 +55,7 @@ class AuthApi {
     // Resolve the owner from the authenticated token on every purchase.
     // A cached account id can be stale if a previous login was interrupted
     // between writing the token and writing its matching account id.
-    final profile = await me();
+    final profile = await me(sessionToken: token);
     final accountId = profile['account_id']?.toString();
     if (accountId == null || accountId.isEmpty) {
       throw const AuthException('Не удалось определить аккаунт для безопасного повтора покупки');
@@ -166,8 +166,8 @@ class AuthApi {
     return result['acknowledged'] == true;
   }
 
-  static Future<Map<String, dynamic>> me() async {
-    final token = await readToken();
+  static Future<Map<String, dynamic>> me({String? sessionToken}) async {
+    final token = sessionToken ?? await readToken();
     if (token == null || token.isEmpty) {
       throw AuthException('Войдите в аккаунт');
     }
