@@ -1,6 +1,7 @@
 """Persistent idempotency state for full-report purchases."""
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import uuid
@@ -43,6 +44,107 @@ def _ensure_storage(db) -> None:
         )
         """
     )
+
+
+def report_request_hash(*, vin: str | None, plate: str | None) -> str:
+    """Return the canonical request fingerprint shared by key preparation and execution."""
+    payload = json.dumps(
+        {"vin": vin, "plate": plate},
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def prepare_report_idempotency_key(
+    *,
+    account_id: str,
+    request_hash: str,
+) -> str:
+    """Atomically return the active purchase key for this account and vehicle."""
+    if not account_id or len(account_id) > 128:
+        raise ValueError("Некорректный идентификатор аккаунта")
+    initialize_wallet_storage()
+    now = datetime.now(timezone.utc).isoformat()
+    with _connect() as db:
+        _ensure_storage(db)
+        db.execute(
+            """
+            CREATE TABLE IF NOT EXISTS full_report_purchase_slots (
+                account_id TEXT NOT NULL,
+                request_hash TEXT NOT NULL,
+                idempotency_key TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (account_id, request_hash)
+            )
+            """
+        )
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute(
+            """
+            SELECT idempotency_key FROM full_report_purchase_slots
+            WHERE account_id = ? AND request_hash = ?
+            """,
+            (account_id, request_hash),
+        ).fetchone()
+        if row is not None:
+            db.commit()
+            return row["idempotency_key"]
+        key = uuid.uuid4().hex
+        db.execute(
+            """
+            INSERT INTO full_report_purchase_slots
+                (account_id, request_hash, idempotency_key, updated_at)
+            VALUES (?, ?, ?, ?)
+            """,
+            (account_id, request_hash, key, now),
+        )
+        db.commit()
+        return key
+
+
+def acknowledge_report_idempotency_key(
+    *,
+    account_id: str,
+    request_hash: str,
+    idempotency_key: str,
+) -> bool:
+    """Retire only the exact active key, and only after its request is terminal."""
+    initialize_wallet_storage()
+    with _connect() as db:
+        _ensure_storage(db)
+        db.execute(
+            """
+            CREATE TABLE IF NOT EXISTS full_report_purchase_slots (
+                account_id TEXT NOT NULL,
+                request_hash TEXT NOT NULL,
+                idempotency_key TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (account_id, request_hash)
+            )
+            """
+        )
+        db.execute("BEGIN IMMEDIATE")
+        request = db.execute(
+            """
+            SELECT status FROM full_report_requests
+            WHERE account_id = ? AND idempotency_key = ?
+            """,
+            (account_id, idempotency_key),
+        ).fetchone()
+        if request is None or request["status"] not in {"completed", "failed"}:
+            db.commit()
+            return False
+        cursor = db.execute(
+            """
+            DELETE FROM full_report_purchase_slots
+            WHERE account_id = ? AND request_hash = ? AND idempotency_key = ?
+            """,
+            (account_id, request_hash, idempotency_key),
+        )
+        db.commit()
+        return cursor.rowcount == 1
 
 
 def claim_report_request(
