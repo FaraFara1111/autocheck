@@ -364,8 +364,8 @@ class FullReportIdempotencyTests(unittest.TestCase):
                 "SELECT idempotency_key, pending_refresh_key FROM full_report_purchase_slots WHERE account_id = ? AND request_hash = ?",
                 (ACCOUNT["account_id"], request_hash),
             ).fetchone()
-        self.assertEqual(slot["idempotency_key"], pending_key)
-        self.assertIsNone(slot["pending_refresh_key"])
+        self.assertEqual(slot["idempotency_key"], old_key)
+        self.assertEqual(slot["pending_refresh_key"], pending_key)
 
         refreshed = complete_report_request(
             account_id=ACCOUNT["account_id"],
@@ -374,6 +374,13 @@ class FullReportIdempotencyTests(unittest.TestCase):
             response={"status": "full", "report": {"version": 2}},
         )
         self.assertEqual(refreshed["response"]["report"]["version"], 2)
+        with wallet._connect() as db:
+            slot = db.execute(
+                "SELECT idempotency_key, pending_refresh_key FROM full_report_purchase_slots WHERE account_id = ? AND request_hash = ?",
+                (ACCOUNT["account_id"], request_hash),
+            ).fetchone()
+        self.assertEqual(slot["idempotency_key"], pending_key)
+        self.assertIsNone(slot["pending_refresh_key"])
         self.assertEqual(self._balance(), 1)
 
     def test_failed_refresh_reservation_keeps_old_paid_report_replayable(self):
