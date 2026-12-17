@@ -279,6 +279,17 @@ def claim_full_report_attempt(
             db.commit()
             return "in_progress"
 
+        # Re-check spendable balance under the same write lock that claims
+        # the wallet. The earlier API-level balance read is only a fast path;
+        # another purchase may have consumed the last check in the meantime.
+        balance = db.execute(
+            "SELECT paid_checks, gift_checks FROM wallets WHERE account_id = ?",
+            (account_id,),
+        ).fetchone()
+        if balance is None or balance["paid_checks"] + balance["gift_checks"] < 1:
+            db.commit()
+            return "insufficient_balance"
+
         db.execute(
             """
             INSERT INTO wallet_report_attempts
