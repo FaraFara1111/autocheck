@@ -222,6 +222,12 @@ class TelegramAccountTests(unittest.TestCase):
 
     def test_full_report_provider_attempt_has_one_atomic_owner(self):
         account_id = "telegram-attempt-owner"
+        wallet.initialize_wallet_storage()
+        with wallet._connect() as db:
+            db.execute(
+                "INSERT INTO wallets (account_id, paid_checks, gift_checks, updated_at) VALUES (?, 1, 0, 'now')",
+                (account_id,),
+            )
         first = claim_full_report_attempt(
             account_id=account_id,
             idempotency_key="same-key",
@@ -243,6 +249,12 @@ class TelegramAccountTests(unittest.TestCase):
 
     def test_distinct_full_report_keys_are_serialized_per_wallet(self):
         account_id = "telegram-wallet-lock-test"
+        wallet.initialize_wallet_storage()
+        with wallet._connect() as db:
+            db.execute(
+                "INSERT INTO wallets (account_id, paid_checks, gift_checks, updated_at) VALUES (?, 2, 0, 'now')",
+                (account_id,),
+            )
         first = claim_full_report_attempt(
             account_id=account_id,
             idempotency_key="first-key",
