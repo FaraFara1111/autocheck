@@ -621,23 +621,32 @@ def check_car_full(
     account=Depends(current_account),
 ):
     """Return one persisted full-report result for each authenticated request key."""
-    # Require a stable key for every full-report purchase. Accepting legacy
-    # keyless requests would bypass duplicate-charge protection on retries.
+    # Legacy APKs omit Idempotency-Key. Resolve those requests through the
+    # same account+vehicle purchase slot used by /prepare, so old and new clients
+    # converge on one durable key and cannot charge twice after a lost response.
     enforce_rate_limit(http_request, action="full_report", limit=3, window_seconds=300)
-    if idempotency_key is None or not idempotency_key.strip():
-        # Older APKs do not prepare a durable purchase key. Do not silently
-        # accept a keyless purchase: a lost response could otherwise charge twice.
-        raise HTTPException(
-            status_code=426,
-            detail="Обновите AutoCheck до последней версии для безопасной оплаты полного отчёта",
-        )
-    try:
-        request_key = validate_idempotency_key(idempotency_key)
-    except ValueError as error:
-        raise HTTPException(status_code=400, detail=str(error)) from error
-
     account_id = account["account_id"]
     request_hash = report_request_hash(vin=car.vin, plate=car.plate)
+    if idempotency_key is None or not idempotency_key.strip():
+        try:
+            request_key = prepare_report_idempotency_key(
+                account_id=account_id,
+                request_hash=request_hash,
+            )
+        except InsufficientWalletBalanceError as error:
+            raise HTTPException(status_code=402, detail=str(error)) from error
+        except Exception as error:
+            logger.exception("Could not prepare legacy full-report purchase key")
+            raise HTTPException(
+                status_code=503,
+                detail="Не удалось безопасно подготовить покупку полного отчёта. Попробуйте позже.",
+            ) from error
+    else:
+        try:
+            request_key = validate_idempotency_key(idempotency_key)
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+
     request_state = claim_report_request(
         account_id=account_id,
         idempotency_key=request_key,
