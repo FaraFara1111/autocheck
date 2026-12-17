@@ -12,12 +12,12 @@ from starlette.requests import Request
 try:
     from backend import main, wallet
     from backend.providers.base import ProviderError
-    from backend.report_idempotency import claim_report_request, complete_report_request, fail_report_request
+    from backend.report_idempotency import (claim_report_request, complete_report_request, fail_report_request, report_request_hash, prepare_report_idempotency_key, acknowledge_report_idempotency_key)
 except ImportError:
     import main
     import wallet
     from providers.base import ProviderError
-    from report_idempotency import claim_report_request, complete_report_request, fail_report_request
+    from report_idempotency import (claim_report_request, complete_report_request, fail_report_request, report_request_hash, prepare_report_idempotency_key, acknowledge_report_idempotency_key)
 
 
 ACCOUNT = {"account_id": "account-1", "email": "owner@example.com"}
@@ -94,6 +94,71 @@ class FullReportIdempotencyTests(unittest.TestCase):
 
     def _balance(self):
         return wallet.get_wallet_balance(account_id=ACCOUNT["account_id"])["total_checks"]
+
+    def test_prepare_key_is_shared_across_concurrent_tabs(self):
+        request_hash = report_request_hash(vin=VIN, plate=None)
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            keys = list(pool.map(
+                lambda _: prepare_report_idempotency_key(
+                    account_id=ACCOUNT["account_id"],
+                    request_hash=request_hash,
+                ),
+                range(16),
+            ))
+        self.assertEqual(len(set(keys)), 1)
+
+    def test_stale_acknowledgement_cannot_delete_new_purchase_key(self):
+        request_hash = report_request_hash(vin=VIN, plate=None)
+        first_key = prepare_report_idempotency_key(
+            account_id=ACCOUNT["account_id"],
+            request_hash=request_hash,
+        )
+        first_claim = claim_report_request(
+            account_id=ACCOUNT["account_id"],
+            idempotency_key=first_key,
+            request_hash=request_hash,
+        )
+        completed = complete_report_request(
+            account_id=ACCOUNT["account_id"],
+            idempotency_key=first_key,
+            owner_token=first_claim["owner_token"],
+            response={"status": "full", "report": {"ok": True}},
+        )
+        self.assertEqual(completed["status"], "completed")
+        self.assertTrue(acknowledge_report_idempotency_key(
+            account_id=ACCOUNT["account_id"],
+            request_hash=request_hash,
+            idempotency_key=first_key,
+        ))
+
+        second_key = prepare_report_idempotency_key(
+            account_id=ACCOUNT["account_id"],
+            request_hash=request_hash,
+        )
+        self.assertNotEqual(first_key, second_key)
+        second_claim = claim_report_request(
+            account_id=ACCOUNT["account_id"],
+            idempotency_key=second_key,
+            request_hash=request_hash,
+        )
+        complete_report_request(
+            account_id=ACCOUNT["account_id"],
+            idempotency_key=second_key,
+            owner_token=second_claim["owner_token"],
+            response={"status": "full", "report": {"ok": True}},
+        )
+        self.assertFalse(acknowledge_report_idempotency_key(
+            account_id=ACCOUNT["account_id"],
+            request_hash=request_hash,
+            idempotency_key=first_key,
+        ))
+        self.assertEqual(
+            prepare_report_idempotency_key(
+                account_id=ACCOUNT["account_id"],
+                request_hash=request_hash,
+            ),
+            second_key,
+        )
 
     def test_same_key_replays_saved_result_without_second_provider_call_or_charge(self):
         with patch.object(main, "get_provider", return_value=self.provider):
