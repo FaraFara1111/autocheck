@@ -410,7 +410,10 @@ def check_car(
     if not re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", key):
         raise HTTPException(status_code=400, detail="Некорректный Idempotency-Key")
     channel = "telegram" if http_request.scope.get("autocheck_channel") == "telegram" else "http"
-    request_id = hashlib.sha256(f"{channel}:{key}".encode("utf-8")).hexdigest()
+    # Preserve the original HTTP idempotency namespace so deployments do not
+    # lose cached results or uncertain reservations created before Telegram.
+    request_identity = f"telegram:{key}" if channel == "telegram" else key
+    request_id = hashlib.sha256(request_identity.encode("utf-8")).hexdigest()
     request_payload = json.dumps(
         {"vin": car.vin, "plate": car.plate},
         ensure_ascii=False,
@@ -650,6 +653,23 @@ def check_car_full(
             detail="Недостаточно проверок на балансе для полного отчёта",
         )
 
+    # Validate provider readiness and input before persisting a claim. A
+    # missing API key/provider must not leave a paid attempt permanently locked.
+    try:
+        provider = get_provider()
+        if provider is None:
+            raise ProviderNotConfigured("Источник автомобильных данных не выбран")
+        provider_status = provider.status()
+        if not provider_status.get("ready"):
+            raise ProviderNotConfigured("Источник автомобильных данных не настроен")
+        validator = getattr(provider, "validate_precheck_input", None)
+        if callable(validator):
+            validator(vin=car.vin, plate=car.plate)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    except ProviderNotConfigured as error:
+        raise HTTPException(status_code=502, detail=str(error)) from error
+
     try:
         attempt_state = claim_full_report_attempt(
             account_id=account["account_id"],
@@ -681,9 +701,6 @@ def check_car_full(
         )
 
     try:
-        provider = get_provider()
-        if provider is None:
-            raise ProviderNotConfigured("Источник автомобильных данных не выбран")
         provider_result = provider.get_report(vin=car.vin, plate=car.plate)
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
