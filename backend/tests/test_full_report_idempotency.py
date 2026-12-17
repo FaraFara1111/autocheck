@@ -1178,5 +1178,64 @@ class FullReportIdempotencyTests(unittest.TestCase):
         self.assertEqual(self._balance(), 3)
 
 
+
+    def test_expired_processing_hold_is_refunded_during_next_claim(self):
+        stale_key = "worker-crashed-after-reserve"
+        stale_claim = claim_report_request(
+            account_id=ACCOUNT["account_id"],
+            idempotency_key=stale_key,
+            request_hash=report_request_hash(vin=VIN, plate=None),
+        )
+        self.assertTrue(reserve_check(
+            account_id=ACCOUNT["account_id"],
+            idempotency_key=stale_key,
+            owner_token=stale_claim["owner_token"],
+        )["success"])
+        self.assertEqual(self._balance(), 2)
+
+        with wallet._connect() as db:
+            db.execute(
+                """
+                UPDATE full_report_requests
+                SET lease_expires_at = '2020-01-01T00:00:00+00:00'
+                WHERE account_id = ? AND idempotency_key = ?
+                """,
+                (ACCOUNT["account_id"], stale_key),
+            )
+
+        next_claim = claim_report_request(
+            account_id=ACCOUNT["account_id"],
+            idempotency_key="next-report-after-recovery",
+            request_hash=report_request_hash(vin="WVWZZZ1JZXW000001", plate=None),
+        )
+        self.assertEqual(next_claim["status"], "claimed")
+        self.assertEqual(self._balance(), 3)
+        with wallet._connect() as db:
+            stale = db.execute(
+                """
+                SELECT status, error_status, owner_token, lease_expires_at
+                FROM full_report_requests
+                WHERE account_id = ? AND idempotency_key = ?
+                """,
+                (ACCOUNT["account_id"], stale_key),
+            ).fetchone()
+            holds = db.execute(
+                "SELECT COUNT(*) AS count FROM wallet_check_reservations WHERE account_id = ? AND idempotency_key = ?",
+                (ACCOUNT["account_id"], stale_key),
+            ).fetchone()["count"]
+        self.assertEqual(stale["status"], "failed")
+        self.assertEqual(stale["error_status"], 503)
+        self.assertIsNone(stale["owner_token"])
+        self.assertIsNone(stale["lease_expires_at"])
+        self.assertEqual(holds, 0)
+
+        claim_report_request(
+            account_id=ACCOUNT["account_id"],
+            idempotency_key="third-report-after-recovery",
+            request_hash=report_request_hash(vin="WVWZZZ1JZXW000002", plate=None),
+        )
+        self.assertEqual(self._balance(), 3)
+
+
 if __name__ == "__main__":
     unittest.main()
