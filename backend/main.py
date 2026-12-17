@@ -550,9 +550,7 @@ def check_car(
     return saved["response"]
 
 
-class ReportKeyAcknowledgement(BaseModel):
-    vin: str | None = None
-    plate: str | None = None
+class ReportKeyAcknowledgement(CarRequest):
     idempotency_key: str
 
 
@@ -620,13 +618,7 @@ def check_car_full(
         raise HTTPException(status_code=400, detail=str(error)) from error
 
     account_id = account["account_id"]
-    request_payload = json.dumps(
-        {"vin": car.vin, "plate": car.plate},
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    )
-    request_hash = hashlib.sha256(request_payload.encode("utf-8")).hexdigest()
+    request_hash = report_request_hash(vin=car.vin, plate=car.plate)
     request_state = claim_report_request(
         account_id=account_id,
         idempotency_key=request_key,
