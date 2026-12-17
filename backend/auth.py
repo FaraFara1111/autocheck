@@ -198,10 +198,15 @@ def save_telegram_update_response(*, update_id: int, chat_id: int, response_text
         cursor = db.execute(
             """
             UPDATE telegram_processed_updates
-            SET chat_id = ?, response_text = ?
+            SET chat_id = ?,
+                delivered_chunks = CASE
+                    WHEN response_text IS NOT ? THEN 0
+                    ELSE delivered_chunks
+                END,
+                response_text = ?
             WHERE update_id = ?
             """,
-            (chat_id, response_text, update_id),
+            (chat_id, response_text, response_text, update_id),
         )
         if cursor.rowcount != 1:
             raise RuntimeError("Telegram update claim is missing")
