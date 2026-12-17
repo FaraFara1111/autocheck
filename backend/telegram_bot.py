@@ -205,6 +205,10 @@ def _format_full(result: dict[str, Any]) -> str:
                 lines.append(f"{key}: {rendered}")
     else:
         lines.append(json.dumps(result, ensure_ascii=False, default=str))
+    provider_raw = result.get("provider_raw")
+    if isinstance(provider_raw, dict):
+        lines.append("Исходные данные поставщика (для полноты отчёта):")
+        lines.append(json.dumps(provider_raw, ensure_ascii=False, default=str))
     return "\n".join(lines)
 
 
@@ -223,7 +227,35 @@ def _handle_message(message: dict[str, Any], update_id: int) -> None:
     command, _, argument = text.strip().partition(" ")
     command = command.split("@", 1)[0].lower()
 
-    if command in {"/start", "/help"}:
+    if command == "/help":
+        send_message(
+            chat_id,
+            "Команды AutoCheck:\n"
+            "/start — создать или открыть аккаунт\n"
+            "/balance — баланс проверок\n"
+            "/short VIN — бесплатный краткий отчёт\n"
+            "/full VIN — полный отчёт за 1 проверку с баланса",
+        )
+        return
+
+    if command == "/start":
+        existing_account = get_telegram_account(telegram_user_id=user_id)
+        if existing_account is None:
+            try:
+                from .main import enforce_rate_limit
+            except ImportError:
+                from main import enforce_rate_limit
+            try:
+                enforce_rate_limit(
+                    _telegram_client_request(user_id),
+                    action="register",
+                    limit=5,
+                    window_seconds=3600,
+                )
+            except Exception as error:
+                detail = getattr(error, "detail", None) or "Слишком много попыток. Попробуйте позже."
+                send_message(chat_id, str(detail)[:500])
+                return
         account = get_or_create_telegram_account(
             telegram_user_id=user_id,
             username=sender.get("username"),
