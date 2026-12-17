@@ -83,8 +83,14 @@ def prepare_report_idempotency_key(
     *,
     account_id: str,
     request_hash: str,
+    force_refresh: bool = False,
 ) -> str:
-    """Atomically return the active purchase key for this account and vehicle."""
+    """Return the safe replay key, or rotate it for an explicit fresh purchase.
+
+    A completed purchase remains replayable until the user explicitly requests
+    a refresh. Once its payload expires, a new key is issued automatically;
+    the old completed row remains as a non-billable audit/idempotency tombstone.
+    """
     if not account_id or len(account_id) > 128:
         raise ValueError("Некорректный идентификатор аккаунта")
     initialize_wallet_storage()
@@ -109,9 +115,9 @@ def prepare_report_idempotency_key(
             """
         )
         db.execute("BEGIN IMMEDIATE")
-        # Reclaim abandoned preparation slots and old failed attempts. Neither
-        # can represent a successful debit; completed tombstones remain forever
-        # so an old successful key can never become a second purchase.
+        # Reclaim abandoned preparation slots and old failed attempts. Completed
+        # request rows are retained as non-billable tombstones even when their
+        # active vehicle slot is rotated for an explicit refresh.
         retention_cutoff = (datetime.now(timezone.utc) - timedelta(days=90)).isoformat()
         db.execute(
             """
@@ -149,17 +155,38 @@ def prepare_report_idempotency_key(
             existing_key = row["idempotency_key"]
             previous_request = db.execute(
                 """
-                SELECT status FROM full_report_requests
+                SELECT status, response_json FROM full_report_requests
                 WHERE account_id = ? AND idempotency_key = ?
                 """,
                 (account_id, existing_key),
             ).fetchone()
-            if previous_request is None or previous_request["status"] != "failed":
-                # Preserve processing and completed slots for safe replay. A
-                # terminal failure, however, must not permanently block a
-                # legacy keyless client that cannot acknowledge/rotate keys.
+            if previous_request is None or previous_request["status"] not in {"failed", "completed"}:
+                # Missing/processing requests must keep their key: rotating
+                # here could create a second provider call while one is active.
                 db.commit()
                 return existing_key
+            rotate_completed = (
+                previous_request["status"] == "completed"
+                and (force_refresh or previous_request["response_json"] is None)
+            )
+            if previous_request["status"] == "completed" and not rotate_completed:
+                db.commit()
+                return existing_key
+
+            # A fresh billable purchase requires an available check. Check this
+            # before changing the active slot, so a 402 never strands the user.
+            balance = db.execute(
+                """
+                SELECT COALESCE(paid_checks, 0) + COALESCE(gift_checks, 0) AS total_checks
+                FROM wallets WHERE account_id = ?
+                """,
+                (account_id,),
+            ).fetchone()
+            if balance is None or balance["total_checks"] < 1:
+                db.rollback()
+                raise InsufficientWalletBalanceError(
+                    "Недостаточно проверок на балансе для подготовки полного отчёта"
+                )
             replacement_key = uuid.uuid4().hex
             db.execute(
                 """
