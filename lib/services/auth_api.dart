@@ -62,6 +62,9 @@ class AuthApi {
       if (accountId == null || accountId.isEmpty) {
         throw const AuthException('Не удалось определить аккаунт для безопасного повтора покупки');
       }
+      if (await readToken() != token) {
+        throw const AuthException('Сессия изменилась. Повторите запрос после входа в аккаунт');
+      }
       await _storage.write(key: _accountIdKey, value: accountId);
     }
     final keyStorageName = _fullReportKeyStorageName(accountId, vin, plate);
@@ -71,6 +74,7 @@ class AuthApi {
     final request = _performFullReport(
       token: token,
       storageKey: keyStorageName,
+      accountId: accountId,
       vin: vin,
       plate: plate,
     );
@@ -87,6 +91,7 @@ class AuthApi {
   static Future<Map<String, dynamic>> _performFullReport({
     required String token,
     required String storageKey,
+    required String accountId,
     String? vin,
     String? plate,
   }) async {
@@ -95,17 +100,24 @@ class AuthApi {
       // Keep the key after success until the UI confirms that it displayed
       // the purchased report. A lost screen must be able to replay the same
       // server-side purchase instead of creating a second charge.
-      return await _send(
+      final result = await _send(
         'POST',
         '/check-car/full',
         token: token,
         body: {'vin': vin, 'plate': plate},
         extraHeaders: {'Idempotency-Key': idempotencyKey},
       );
+      if (await readToken() != token) {
+        throw const AuthException('Сессия изменилась. Отчёт сохранён; войдите в прежний аккаунт, чтобы получить его');
+      }
+      return <String, dynamic>{
+        ...result,
+        '_autocheck_account_id': accountId,
+      };
     } on AuthException catch (error) {
       // A gateway 502 or an unconfirmed response may arrive after the backend
       // committed the charge. Preserve the key for all ambiguous outcomes.
-      if (const {400, 402, 422}.contains(error.statusCode)) {
+      if (error.terminalFailure) {
         await _storage.delete(key: storageKey);
       }
       rethrow;
@@ -146,11 +158,11 @@ class AuthApi {
   }
 
   static Future<void> acknowledgeFullReport({
+    required String accountId,
     String? vin,
     String? plate,
   }) async {
-    final accountId = await _storage.read(key: _accountIdKey);
-    if (accountId == null || accountId.isEmpty) return;
+    if (accountId.isEmpty) return;
     await _storage.delete(
       key: _fullReportKeyStorageName(accountId, vin, plate),
     );
@@ -169,8 +181,9 @@ class AuthApi {
         token: token,
       );
     } on AuthException catch (error) {
-      if (error.statusCode == 401) {
+      if (error.statusCode == 401 && await readToken() == token) {
         await clearToken();
+        await _storage.delete(key: _accountIdKey);
       }
       rethrow;
     }
@@ -250,8 +263,11 @@ class AuthApi {
     try {
       await _send('POST', '/auth/logout', token: token);
     } finally {
-      await clearToken();
-      await _storage.delete(key: _accountIdKey);
+      // A late logout response must not clear a newer account's session.
+      if (await readToken() == token) {
+        await clearToken();
+        await _storage.delete(key: _accountIdKey);
+      }
       // Pending report keys intentionally remain isolated under their account ID.
     }
   }
@@ -301,8 +317,11 @@ class AuthApi {
       try {
         decoded = jsonDecode(response.body);
       } on FormatException {
-        throw AuthException('Сервер вернул некорректный ответ',
-            statusCode: response.statusCode);
+        throw AuthException(
+          'Сервер вернул некорректный ответ',
+          statusCode: response.statusCode,
+          terminalFailure: response.headers['x-autocheck-idempotency-terminal'] == 'true',
+        );
       }
 
       if (response.statusCode >= 200 && response.statusCode < 300) {
@@ -314,6 +333,7 @@ class AuthApi {
       throw AuthException(
         detail?.toString() ?? 'Ошибка сервера: ${response.statusCode}',
         statusCode: response.statusCode,
+        terminalFailure: response.headers['x-autocheck-idempotency-terminal'] == 'true',
       );
     } on TimeoutException {
       throw AuthException(path == '/check-car/full'
@@ -330,8 +350,13 @@ class AuthApi {
 class AuthException implements Exception {
   final String message;
   final int? statusCode;
+  final bool terminalFailure;
 
-  const AuthException(this.message, {this.statusCode});
+  const AuthException(
+    this.message, {
+    this.statusCode,
+    this.terminalFailure = false,
+  });
 
   @override
   String toString() => message;
