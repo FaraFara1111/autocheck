@@ -559,7 +559,8 @@ class FullReportIdempotencyTests(unittest.TestCase):
     def test_keyless_full_report_request_is_rejected(self):
         # A keyless request cannot be retried safely after a lost response.
         response = self._request(None)
-        self.assertEqual(response["status_code"], 400)
+        self.assertEqual(response["status_code"], 426)
+        self.assertIn("Обновите AutoCheck", response["json"]["detail"])
         self.assertEqual(self.provider.calls, 0)
         self.assertEqual(self._balance(), 3)
 
