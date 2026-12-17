@@ -363,7 +363,7 @@ def integrations_status():
 def check_car(
     car: CarRequest,
     http_request: Request,
-    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    idempotency_key: str = Header(..., alias="Idempotency-Key"),
 ):
     """Free-to-user preliminary report guarded by durable provider-spend controls."""
 
@@ -617,12 +617,11 @@ def check_car_full(
     account=Depends(current_account),
 ):
     """Return one persisted full-report result for each authenticated request key."""
-    # Throttle before touching the shared SQLite write path. Older installed
-    # clients may omit the key; accept them for compatibility. Current clients
-    # always send a stable key and receive replay protection.
+    # Require a stable key for every full-report purchase. Accepting legacy
+    # keyless requests would bypass duplicate-charge protection on retries.
     enforce_rate_limit(http_request, action="full_report", limit=3, window_seconds=300)
     try:
-        request_key = validate_idempotency_key(idempotency_key or uuid.uuid4().hex)
+        request_key = validate_idempotency_key(idempotency_key)
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
 
