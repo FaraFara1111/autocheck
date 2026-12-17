@@ -119,6 +119,18 @@ def prepare_report_idempotency_key(
         # request rows are retained as non-billable tombstones even when their
         # active vehicle slot is rotated for an explicit refresh.
         retention_cutoff = (datetime.now(timezone.utc) - timedelta(days=90)).isoformat()
+        # Expire bulky payloads before resolving the active slot. This lets the
+        # first request after the retention window receive a fresh key directly,
+        # rather than failing once with HTTP 410 before a later retry can rotate.
+        db.execute(
+            """
+            UPDATE full_report_requests
+            SET response_json = NULL, updated_at = ?
+            WHERE status = 'completed' AND response_json IS NOT NULL
+              AND updated_at < ?
+            """,
+            (now, retention_cutoff),
+        )
         db.execute(
             """
             DELETE FROM full_report_purchase_slots
