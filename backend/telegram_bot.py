@@ -277,7 +277,9 @@ def _handle_message(message: dict[str, Any], update_id: int) -> None:
             # short check is still running. Let the webhook return 503 so
             # Telegram retries later; never persist this transient 409 as
             # the update's final reply or advance delivery progress.
-            if getattr(error, "status_code", None) == 409:
+            if getattr(error, "status_code", None) in {409, 429}:
+                # A concurrent duplicate or temporary rate limit is not the
+                # final result for this update. Let Telegram retry it later.
                 raise
             detail = getattr(error, "detail", None) or "Не удалось выполнить проверку."
             send_message(chat_id, f"Ошибка проверки: {str(detail)[:500]}")
