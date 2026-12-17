@@ -11,15 +11,48 @@ class AuthApi {
   static const FlutterSecureStorage _storage = FlutterSecureStorage();
   static const String _tokenKey = 'autocheck_access_token';
   static const String _accountIdKey = 'autocheck_account_id';
+  // Store token and account identity as one secure value so an interrupted
+  // login cannot pair a new token with the previous account's purchase keys.
+  static const String _sessionKey = 'autocheck_session';
   static final Map<String, Future<String>> _pendingKeyLoads = {};
   static final Map<String, Future<Map<String, dynamic>>> _fullReportRequests = {};
 
-  static Future<String?> readToken() => _storage.read(key: _tokenKey);
+  static Future<Map<String, dynamic>?> _readStoredSession() async {
+    final raw = await _storage.read(key: _sessionKey);
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map<String, dynamic>) return decoded;
+      if (decoded is Map) return Map<String, dynamic>.from(decoded);
+    } on FormatException {
+      // Fall back to the legacy keys if a previous write was interrupted.
+    }
+    return null;
+  }
+
+  static Future<String?> readToken() async {
+    final session = await _readStoredSession();
+    if (session != null) return session['access_token']?.toString();
+    return _storage.read(key: _tokenKey);
+  }
+
+  static Future<String?> _readAccountId() async {
+    final session = await _readStoredSession();
+    if (session != null) {
+      final value = session['account_id']?.toString();
+      return value == null || value.isEmpty ? null : value;
+    }
+    return _storage.read(key: _accountIdKey);
+  }
 
   static Future<void> saveToken(String token) =>
       _storage.write(key: _tokenKey, value: token);
 
-  static Future<void> clearToken() => _storage.delete(key: _tokenKey);
+  static Future<void> clearToken() async {
+    await _storage.delete(key: _sessionKey);
+    await _storage.delete(key: _tokenKey);
+    await _storage.delete(key: _accountIdKey);
+  }
 
   static Future<Map<String, dynamic>> register({
     required String email,
@@ -55,7 +88,7 @@ class AuthApi {
     if (token == null || token.isEmpty) {
       throw const AuthException('Войдите в аккаунт');
     }
-    var accountId = await _storage.read(key: _accountIdKey);
+    var accountId = await _readAccountId();
     if (accountId == null || accountId.isEmpty) {
       final profile = await me();
       accountId = profile['account_id']?.toString();
@@ -268,13 +301,18 @@ class AuthApi {
     if (token == null || token.isEmpty) {
       throw AuthException('Сервер не выдал токен авторизации');
     }
-    await saveToken(token);
     final accountId = data['account_id']?.toString();
-    if (accountId != null && accountId.isNotEmpty) {
-      await _storage.write(key: _accountIdKey, value: accountId);
-    } else {
-      await _storage.delete(key: _accountIdKey);
-    }
+    // One secure write is the session commit point: readers always observe
+    // either the previous complete session or this complete new session.
+    await _storage.write(
+      key: _sessionKey,
+      value: jsonEncode({
+        'access_token': token,
+        'account_id': accountId != null && accountId.isNotEmpty ? accountId : null,
+      }),
+    );
+    await _storage.delete(key: _tokenKey);
+    await _storage.delete(key: _accountIdKey);
   }
 
   static Future<Map<String, dynamic>> _send(
