@@ -54,7 +54,10 @@ class _FullReportActionState extends State<FullReportAction> {
       );
       try {
         await AuthApi.acknowledgeFullReport(
-          storageKey: result['_autocheck_storage_key']?.toString() ?? '',
+          idempotencyKey: result['_autocheck_idempotency_key']?.toString() ?? '',
+          vin: result['_autocheck_vin']?.toString(),
+          plate: result['_autocheck_plate']?.toString(),
+          token: await AuthApi.readToken() ?? '',
         );
       } catch (_) {
         if (!mounted) return;
