@@ -90,6 +90,9 @@ except ImportError:
         complete_report_request,
         fail_report_request,
         validate_idempotency_key,
+        report_request_hash,
+        prepare_report_idempotency_key,
+        acknowledge_report_idempotency_key,
     )
     from providers import get_provider, get_provider_status
     from providers.base import ProviderError, ProviderNotConfigured
@@ -557,9 +560,11 @@ class ReportKeyAcknowledgement(CarRequest):
 @app.post("/check-car/full/prepare")
 def prepare_full_report_key(
     car: CarRequest,
+    http_request: Request,
     account=Depends(current_account),
 ):
     """Return the shared active idempotency key for this account and vehicle."""
+    enforce_rate_limit(http_request, action="full_report_prepare", limit=10, window_seconds=300)
     request_hash = report_request_hash(vin=car.vin, plate=car.plate)
     try:
         key = prepare_report_idempotency_key(
