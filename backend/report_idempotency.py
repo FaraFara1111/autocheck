@@ -10,10 +10,10 @@ from typing import Any
 
 try:
     from .wallet import _connect, initialize_wallet_storage
-    from .wallet_charges import _consume_check_in_transaction, _create_charge_storage
+    from .wallet_charges import _consume_check_in_transaction, _create_charge_storage, _settle_check_reservation_in_transaction, _release_check_reservation_in_transaction
 except ImportError:
     from wallet import _connect, initialize_wallet_storage
-    from wallet_charges import _consume_check_in_transaction, _create_charge_storage
+    from wallet_charges import _consume_check_in_transaction, _create_charge_storage, _settle_check_reservation_in_transaction, _release_check_reservation_in_transaction
 
 IDEMPOTENCY_KEY_PATTERN = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 PROCESSING_LEASE = timedelta(minutes=15)
@@ -404,12 +404,21 @@ def complete_report_request(
             db.commit()
             return {"status": "lease_lost"}
 
-        charge = _consume_check_in_transaction(
+        charge = _settle_check_reservation_in_transaction(
             db,
             account_id=account_id,
             idempotency_key=idempotency_key,
             now=now,
         )
+        if charge is None:
+            # Backward-compatible path for direct/internal callers that have
+            # not created a reservation. The HTTP purchase route always does.
+            charge = _consume_check_in_transaction(
+                db,
+                account_id=account_id,
+                idempotency_key=idempotency_key,
+                now=now,
+            )
         response["wallet"] = charge["balance"]
         response_json = json.dumps(
             response,
@@ -443,6 +452,7 @@ def fail_report_request(
     now = datetime.now(timezone.utc).isoformat()
     with _connect() as db:
         _ensure_storage(db)
+        db.execute("BEGIN IMMEDIATE")
         cursor = db.execute(
             """
             UPDATE full_report_requests
@@ -461,6 +471,12 @@ def fail_report_request(
             ),
         )
         if cursor.rowcount == 1:
+            _release_check_reservation_in_transaction(
+                db,
+                account_id=account_id,
+                idempotency_key=idempotency_key,
+                now=now,
+            )
             db.commit()
             return {"status": "failed"}
 
