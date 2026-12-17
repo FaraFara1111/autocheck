@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - fix/short-check-abuse-controls
+      - fix/full-report-idempotency-v2
     types:
       - opened
       - synchronize
