@@ -44,6 +44,7 @@ try:
         validate_idempotency_key,
         report_request_hash,
         prepare_report_idempotency_key,
+        InsufficientWalletBalanceError,
         acknowledge_report_idempotency_key,
         release_report_request,
     )
@@ -93,6 +94,7 @@ except ImportError:
         validate_idempotency_key,
         report_request_hash,
         prepare_report_idempotency_key,
+        InsufficientWalletBalanceError,
         acknowledge_report_idempotency_key,
         release_report_request,
     )
@@ -573,6 +575,8 @@ def prepare_full_report_key(
             account_id=account["account_id"],
             request_hash=request_hash,
         )
+    except InsufficientWalletBalanceError as error:
+        raise HTTPException(status_code=402, detail=str(error)) from error
     except Exception as error:
         logger.exception("Could not prepare full-report idempotency key")
         raise HTTPException(
