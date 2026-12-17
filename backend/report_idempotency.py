@@ -46,6 +46,13 @@ def _ensure_storage(db) -> None:
         )
         """
     )
+    db.execute(
+        """
+        CREATE INDEX IF NOT EXISTS idx_full_report_completed_payload_updated
+        ON full_report_requests(updated_at)
+        WHERE status = 'completed' AND response_json IS NOT NULL
+        """
+    )
 
 
 def report_request_hash(*, vin: str | None, plate: str | None) -> str:
