@@ -228,7 +228,10 @@ def claim_full_report_attempt(
     initialize_wallet_storage()
     now = datetime.now(timezone.utc)
     timestamp = now.isoformat()
-    lease_expires = (now + timedelta(seconds=120)).isoformat()
+    # The mobile client allows up to six minutes for a provider response.
+    # Keep the wallet-wide lock longer so a slow first request cannot overlap
+    # a second paid provider call under a different idempotency key.
+    lease_expires = (now + timedelta(minutes=15)).isoformat()
     with _connect() as db:
         db.execute(
             """
