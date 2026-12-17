@@ -548,7 +548,7 @@ class FullReportIdempotencyTests(unittest.TestCase):
         })
         with self.assertRaises(HTTPException) as raised:
             main.prepare_full_report_key(
-                car=main.CarRequest(vin=VIN),
+                payload=main.ReportKeyPreparation(vin=VIN),
                 http_request=request,
                 account=ACCOUNT,
             )
@@ -590,7 +590,7 @@ class FullReportIdempotencyTests(unittest.TestCase):
             "client": ("127.0.0.1", 12345),
         })
         response = main.prepare_full_report_key(
-            car=main.CarRequest(vin=VIN),
+            payload=main.ReportKeyPreparation(vin=VIN),
             http_request=request,
             account=ACCOUNT,
         )
