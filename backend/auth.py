@@ -112,7 +112,10 @@ def get_or_create_telegram_account(
         ).fetchone()
         if row is None:
             account_id = str(uuid.uuid4())
-            email = f"telegram_{telegram_id}@{TELEGRAM_EMAIL_DOMAIN}"
+            # Keep Telegram identities outside the public email namespace.
+            # The account UUID makes collisions with pre-existing public accounts
+            # impossible without reusing the account's own primary key.
+            email = f"telegram_{telegram_id}_{account_id.replace('-', '')}@{TELEGRAM_EMAIL_DOMAIN}"
             salt = secrets.token_bytes(16)
             password = secrets.token_urlsafe(48)
             password_hash = _password_digest(password, salt)
@@ -303,6 +306,8 @@ def _issue_session(db, account_id: str) -> dict[str, Any]:
 
 def register_account(*, email: str, password: str) -> dict[str, Any]:
     normalized_email = _normalize_email(email)
+    if normalized_email.rsplit("@", 1)[-1] == TELEGRAM_EMAIL_DOMAIN:
+        raise ValueError("Этот адрес электронной почты зарезервирован")
     if len(password) < 10 or len(password) > 128:
         raise ValueError("Пароль должен содержать от 10 до 128 символов")
 
