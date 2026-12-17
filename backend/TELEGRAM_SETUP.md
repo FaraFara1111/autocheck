@@ -24,7 +24,7 @@ On application startup, the backend calls Telegram's `setWebhook` method and poi
 
 The first version creates a Telegram-specific account. It does not merge an existing email/password account or transfer its wallet balance. Account linking and payment top-ups require a separate flow and must not be simulated by the bot.
 
-The webhook accepts only Telegram requests carrying the configured secret header. Updates and outgoing replies are persisted: if Telegram retries after a message-delivery failure, the bot resends the saved reply without repeating a provider call or wallet debit. If an update is claimed but no reply could be saved, the webhook returns an error for safe retry; it never repeats the paid operation for that update. Keep `AUTOCHECK_DB_PATH` on persistent storage; webhook update deduplication, reply recovery, and wallet state depend on the same database.
+Set `AUTOCHECK_TELEGRAM_ENABLED=false` to stop accepting new bot commands immediately. This kill switch is checked on every webhook request and remains effective even if Telegram still has the webhook registered. Re-enable it only after confirming the backend and provider configuration are safe. The webhook accepts only Telegram requests carrying the configured secret header. Updates and outgoing replies are persisted: if Telegram retries after a message-delivery failure, the bot resends the saved reply without repeating a provider call or wallet debit. If an update is claimed but no reply could be saved, the webhook returns an error for safe retry; it never repeats the paid operation for that update. Keep `AUTOCHECK_DB_PATH` on persistent storage; webhook update deduplication, reply recovery, and wallet state depend on the same database.
 
 ## Safe activation checklist
 
