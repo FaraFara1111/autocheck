@@ -415,11 +415,13 @@ def process_update(update: dict[str, Any]) -> None:
                 if command in {"/full", "/short", "/check"} and account is not None:
                     can_recover = False
                     if command == "/full":
-                        purchase = get_charged_report(
-                            account_id=account["account_id"],
-                            idempotency_key=f"telegram:{user_id}:{update_id}",
-                        )
-                        can_recover = bool(purchase and purchase.get("report_payload") is not None)
+                        # Re-entering with the same deterministic key is safe:
+                        # check_car_full checks the durable wallet-attempt ledger
+                        # before calling the provider. A prior charge replays its
+                        # stored report; an in-flight/uncertain attempt is rejected;
+                        # a request rejected before claiming (for example 429)
+                        # can now proceed on Telegram's retry.
+                        can_recover = True
                     else:
                         # Re-entering check_car with the same deterministic key
                         # returns its durable settled result; an uncertain or
