@@ -15,7 +15,7 @@ try:
         save_telegram_delivery_progress,
         register_account,
     )
-    from backend.telegram_bot import process_update, send_message, TelegramRetryAfter, _CURRENT_UPDATE_ID
+    from backend.telegram_bot import process_update, send_message, TelegramRetryAfter, _CURRENT_UPDATE_ID, _format_full
     from backend.wallet_charges import claim_full_report_attempt, complete_full_report_attempt, consume_check, get_charged_report
 except ImportError:
     import main
@@ -27,7 +27,7 @@ except ImportError:
         get_telegram_update_response,
         register_account,
     )
-    from telegram_bot import process_update, send_message, TelegramRetryAfter, _CURRENT_UPDATE_ID
+    from telegram_bot import process_update, send_message, TelegramRetryAfter, _CURRENT_UPDATE_ID, _format_full
     from wallet_charges import claim_full_report_attempt, complete_full_report_attempt, consume_check, get_charged_report
 
 
@@ -40,6 +40,40 @@ class TelegramAccountTests(unittest.TestCase):
     def tearDown(self):
         wallet.DB_PATH = self.original_db_path
         self.temp_dir.cleanup()
+
+    def test_full_report_formatter_keeps_sections_and_unknown_provider_fields(self):
+        result = {
+            "vin": "1HGCM82633A004352",
+            "plate": "A123AA777",
+            "report": {
+                "vehicle": {"make": "Honda", "model": "Accord"},
+                "sections": {
+                    "owners": {
+                        "status": "found",
+                        "message": "Найдены записи",
+                        "source": "ApiPoint",
+                        "data": {"count": 2, "items": [{"owner": "Иван"}]},
+                    },
+                    "accidents": {
+                        "status": "not_found",
+                        "message": "Записей нет",
+                        "source": "ApiPoint",
+                    },
+                },
+                "generated_at": "2026-12-17T10:00:00+00:00",
+            },
+            "provider_raw": {"unknown_provider_field": {"value": "preserved"}},
+        }
+
+        rendered = _format_full(result)
+
+        self.assertIn("Автомобиль:", rendered)
+        self.assertIn("owners: found", rendered)
+        self.assertIn("Найдены записи", rendered)
+        self.assertIn('"owner": "Иван"', rendered)
+        self.assertIn("accidents: not_found", rendered)
+        self.assertIn("unknown_provider_field", rendered)
+        self.assertIn("Дата формирования", rendered)
 
     def test_telegram_user_gets_one_stable_account(self):
         first = get_or_create_telegram_account(
