@@ -36,7 +36,6 @@ class TelegramAccountTests(unittest.TestCase):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.original_db_path = wallet.DB_PATH
         wallet.DB_PATH = Path(self.temp_dir.name) / "telegram-test.sqlite3"
-        main._RATE_LIMIT_BUCKETS.clear()
 
     def tearDown(self):
         main._RATE_LIMIT_BUCKETS.clear()
