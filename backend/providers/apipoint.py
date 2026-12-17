@@ -19,14 +19,31 @@ VIN_PATTERN = re.compile(r"^[A-HJ-NPR-Z0-9]{17}$")
 PLATE_PATTERN = re.compile(r"^[АВЕКМНОРСТУХ]\d{3}[АВЕКМНОРСТУХ]{2}\d{2,3}$")
 
 
+def _bounded_env_int(name: str, *, default: int, minimum: int, maximum: int) -> int:
+    """Read a bounded integer setting without letting bad env values break startup."""
+    try:
+        configured = int(os.getenv(name, str(default)))
+    except (TypeError, ValueError):
+        return default
+    return max(minimum, min(maximum, configured))
+
+
 class ApiPointProvider(VehicleReportProvider):
     name = "apipoint"
 
     def __init__(self) -> None:
         self.api_key = os.getenv("APIPOINT_API_KEY", "").strip()
-        self.timeout = max(5, int(os.getenv("APIPOINT_TIMEOUT_SECONDS", "30")))
-        self.max_wait_seconds = max(30, min(600, int(os.getenv("APIPOINT_REPORT_MAX_WAIT_SECONDS", "300"))))
-        self.poll_interval_seconds = max(5, min(30, int(os.getenv("APIPOINT_POLL_INTERVAL_SECONDS", "10"))))
+        # Keep every HTTP call bounded so the complete provider operation
+        # remains below the 15-minute idempotency lease.
+        self.timeout = _bounded_env_int(
+            "APIPOINT_TIMEOUT_SECONDS", default=30, minimum=5, maximum=30
+        )
+        self.max_wait_seconds = _bounded_env_int(
+            "APIPOINT_REPORT_MAX_WAIT_SECONDS", default=300, minimum=30, maximum=600
+        )
+        self.poll_interval_seconds = _bounded_env_int(
+            "APIPOINT_POLL_INTERVAL_SECONDS", default=10, minimum=5, maximum=30
+        )
 
     def status(self) -> dict[str, Any]:
         configured = bool(self.api_key)
