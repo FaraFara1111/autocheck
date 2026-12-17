@@ -74,7 +74,14 @@ def _ensure_purchase_slot_storage(db) -> None:
     )
     columns = {row["name"] for row in db.execute("PRAGMA table_info(full_report_purchase_slots)")}
     if "pending_refresh_key" not in columns:
-        db.execute("ALTER TABLE full_report_purchase_slots ADD COLUMN pending_refresh_key TEXT")
+        try:
+            db.execute("ALTER TABLE full_report_purchase_slots ADD COLUMN pending_refresh_key TEXT")
+        except Exception:
+            # Multiple workers may initialize this migration simultaneously.
+            # Ignore only the race where another worker added the column first.
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(full_report_purchase_slots)")}
+            if "pending_refresh_key" not in columns:
+                raise
     db.execute(
         """
         CREATE INDEX IF NOT EXISTS idx_full_report_purchase_slots_account_key
