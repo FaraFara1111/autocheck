@@ -251,6 +251,146 @@ class FullReportIdempotencyTests(unittest.TestCase):
         self.assertEqual(replay["response"], completed["response"])
         self.assertEqual(self._balance(), 2)
 
+    def test_explicit_refresh_rotates_slot_but_preserves_old_paid_replay(self):
+        request_hash = report_request_hash(vin=VIN, plate=None)
+        first_key = prepare_report_idempotency_key(
+            account_id=ACCOUNT["account_id"],
+            request_hash=request_hash,
+        )
+        first_claim = claim_report_request(
+            account_id=ACCOUNT["account_id"],
+            idempotency_key=first_key,
+            request_hash=request_hash,
+        )
+        first = complete_report_request(
+            account_id=ACCOUNT["account_id"],
+            idempotency_key=first_key,
+            owner_token=first_claim["owner_token"],
+            response={"status": "full", "report": {"version": 1}},
+        )
+        self.assertEqual(self._balance(), 2)
+
+        # A normal repeat is a free replay; an explicit refresh allocates
+        # a distinct purchase key without deleting the first paid result.
+        self.assertEqual(
+            prepare_report_idempotency_key(
+                account_id=ACCOUNT["account_id"],
+                request_hash=request_hash,
+            ),
+            first_key,
+        )
+        second_key = prepare_report_idempotency_key(
+            account_id=ACCOUNT["account_id"],
+            request_hash=request_hash,
+            force_refresh=True,
+        )
+        self.assertNotEqual(second_key, first_key)
+        replay = claim_report_request(
+            account_id=ACCOUNT["account_id"],
+            idempotency_key=first_key,
+            request_hash=request_hash,
+        )
+        self.assertEqual(replay["status"], "completed")
+        self.assertEqual(replay["response"], first["response"])
+        self.assertEqual(self._balance(), 2)
+
+        second_claim = claim_report_request(
+            account_id=ACCOUNT["account_id"],
+            idempotency_key=second_key,
+            request_hash=request_hash,
+        )
+        second = complete_report_request(
+            account_id=ACCOUNT["account_id"],
+            idempotency_key=second_key,
+            owner_token=second_claim["owner_token"],
+            response={"status": "full", "report": {"version": 2}},
+        )
+        self.assertEqual(second["response"]["report"]["version"], 2)
+        self.assertEqual(self._balance(), 1)
+
+    def test_expired_completed_payload_rotates_to_fresh_key_without_losing_tombstone(self):
+        request_hash = report_request_hash(vin=VIN, plate=None)
+        old_key = prepare_report_idempotency_key(
+            account_id=ACCOUNT["account_id"],
+            request_hash=request_hash,
+        )
+        claim = claim_report_request(
+            account_id=ACCOUNT["account_id"],
+            idempotency_key=old_key,
+            request_hash=request_hash,
+        )
+        complete_report_request(
+            account_id=ACCOUNT["account_id"],
+            idempotency_key=old_key,
+            owner_token=claim["owner_token"],
+            response={"status": "full", "report": {"version": 1}},
+        )
+        with wallet._connect() as db:
+            db.execute(
+                """
+                UPDATE full_report_requests
+                SET updated_at = '2020-01-01T00:00:00+00:00'
+                WHERE account_id = ? AND idempotency_key = ?
+                """,
+                (ACCOUNT["account_id"], old_key),
+            )
+
+        expired = claim_report_request(
+            account_id=ACCOUNT["account_id"],
+            idempotency_key=old_key,
+            request_hash=request_hash,
+        )
+        self.assertEqual(expired["status"], "expired")
+        new_key = prepare_report_idempotency_key(
+            account_id=ACCOUNT["account_id"],
+            request_hash=request_hash,
+        )
+        self.assertNotEqual(new_key, old_key)
+        with wallet._connect() as db:
+            old_row = db.execute(
+                "SELECT status, response_json FROM full_report_requests WHERE account_id = ? AND idempotency_key = ?",
+                (ACCOUNT["account_id"], old_key),
+            ).fetchone()
+        self.assertEqual(old_row["status"], "completed")
+        self.assertIsNone(old_row["response_json"])
+        self.assertEqual(self._balance(), 2)
+
+    def test_refresh_without_balance_does_not_replace_replayable_purchase_key(self):
+        request_hash = report_request_hash(vin=VIN, plate=None)
+        old_key = prepare_report_idempotency_key(
+            account_id=ACCOUNT["account_id"],
+            request_hash=request_hash,
+        )
+        claim = claim_report_request(
+            account_id=ACCOUNT["account_id"],
+            idempotency_key=old_key,
+            request_hash=request_hash,
+        )
+        complete_report_request(
+            account_id=ACCOUNT["account_id"],
+            idempotency_key=old_key,
+            owner_token=claim["owner_token"],
+            response={"status": "full", "report": {"ok": True}},
+        )
+        with wallet._connect() as db:
+            db.execute(
+                "UPDATE wallets SET paid_checks = 0, gift_checks = 0 WHERE account_id = ?",
+                (ACCOUNT["account_id"],),
+            )
+        with self.assertRaises(InsufficientWalletBalanceError):
+            prepare_report_idempotency_key(
+                account_id=ACCOUNT["account_id"],
+                request_hash=request_hash,
+                force_refresh=True,
+            )
+        self.assertEqual(
+            prepare_report_idempotency_key(
+                account_id=ACCOUNT["account_id"],
+                request_hash=request_hash,
+            ),
+            old_key,
+        )
+
     def test_acknowledgement_releases_failed_purchase_key(self):
         request_hash = report_request_hash(vin=VIN, plate=None)
         key = prepare_report_idempotency_key(
