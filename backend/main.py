@@ -624,6 +624,10 @@ def check_car_full(
             separators=(",", ":"),
         ).encode("utf-8")
     ).hexdigest()
+    # Cached full-report reads are still authenticated data access and must
+    # consume the same per-account request quota as fresh provider operations.
+    enforce_rate_limit(http_request, action="full_report", limit=3, window_seconds=300)
+
     if idempotency_key:
         previous_purchase = get_charged_report(
             account_id=account["account_id"],
@@ -645,7 +649,6 @@ def check_car_full(
             current_balance = get_wallet_balance(account_id=account["account_id"])
             return {**previous_purchase["report_payload"], "wallet": current_balance}
 
-    enforce_rate_limit(http_request, action="full_report", limit=3, window_seconds=300)
     balance = get_wallet_balance(account_id=account["account_id"])
     if balance["total_checks"] < 1:
         raise HTTPException(
@@ -753,15 +756,15 @@ def check_car_full(
         )
     except ValueError as error:
         raise HTTPException(status_code=402, detail=str(error)) from error
-    complete_full_report_attempt(
-        account_id=account["account_id"],
-        idempotency_key=charge_key,
-    )
     if charge.get("idempotency_conflict"):
         raise HTTPException(
             status_code=409,
             detail="Этот Idempotency-Key уже использован для другого автомобиля",
         )
+    complete_full_report_attempt(
+        account_id=account["account_id"],
+        idempotency_key=charge_key,
+    )
     if charge.get("report_payload") is None:
         raise HTTPException(
             status_code=424,
