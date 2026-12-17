@@ -156,6 +156,47 @@ class TelegramAccountTests(unittest.TestCase):
         self.assertEqual(provider.calls, 1)
         self.assertEqual(wallet.get_wallet_balance(account_id=account_id)["total_checks"], 0)
 
+    def test_telegram_full_report_direct_call_uses_none_header_default(self):
+        account_id = "telegram-direct-full-header"
+        wallet.initialize_wallet_storage()
+        with wallet._connect() as db:
+            db.execute(
+                "INSERT INTO wallets (account_id, paid_checks, gift_checks, updated_at) VALUES (?, 1, 0, 'now')",
+                (account_id,),
+            )
+
+        class FakeProvider:
+            def status(self):
+                return {"ready": True}
+
+            def get_report(self, *, vin=None, plate=None):
+                return {
+                    "provider": "test",
+                    "vin": vin,
+                    "plate": plate,
+                    "price": "39.00",
+                    "report": {"history": {"result": "found"}},
+                }
+
+        request = main.Request({
+            "type": "http",
+            "method": "POST",
+            "path": "/check-car/full",
+            "headers": [],
+            "client": ("127.0.0.1", 12345),
+        })
+        with patch.object(main, "get_provider", return_value=FakeProvider()):
+            result = main.check_car_full(
+                car=main.CarRequest(vin="1HGCM82633A004352"),
+                http_request=request,
+                account={"account_id": account_id},
+                idempotency_key="telegram-direct-key",
+                idempotency_key_header=None,
+            )
+
+        self.assertEqual(result["status"], "full")
+        self.assertEqual(result["wallet"]["total_checks"], 0)
+
     def test_full_report_provider_attempt_has_one_atomic_owner(self):
         account_id = "telegram-attempt-owner"
         first = claim_full_report_attempt(
