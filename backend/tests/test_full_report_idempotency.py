@@ -17,7 +17,7 @@ except ImportError:
     import main
     import wallet
     from providers.base import ProviderError
-    from report_idempotency import (claim_report_request, complete_report_request, fail_report_request, report_request_hash, prepare_report_idempotency_key, acknowledge_report_idempotency_key)
+    from report_idempotency import (claim_report_request, complete_report_request, fail_report_request, report_request_hash, prepare_report_idempotency_key, acknowledge_report_idempotency_key, release_report_request)
 
 
 ACCOUNT = {"account_id": "account-1", "email": "owner@example.com"}
