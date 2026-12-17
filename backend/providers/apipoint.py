@@ -28,7 +28,7 @@ class ApiPointProvider(VehicleReportProvider):
         # operation so create + polling + final result retrieval cannot outlive
         # that lease, even when an operator supplies an excessive timeout.
         self.timeout = min(60, max(5, int(os.getenv("APIPOINT_TIMEOUT_SECONDS", "30"))))
-        self.max_wait_seconds = max(30, min(600, int(os.getenv("APIPOINT_REPORT_MAX_WAIT_SECONDS", "300"))))
+        self.max_wait_seconds = max(30, min(480, int(os.getenv("APIPOINT_REPORT_MAX_WAIT_SECONDS", "300"))))
         self.poll_interval_seconds = max(5, min(30, int(os.getenv("APIPOINT_POLL_INTERVAL_SECONDS", "10"))))
 
     def status(self) -> dict[str, Any]:
