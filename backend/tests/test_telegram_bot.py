@@ -197,6 +197,29 @@ class TelegramAccountTests(unittest.TestCase):
         self.assertEqual(result["status"], "full")
         self.assertEqual(result["wallet"]["total_checks"], 0)
 
+    def test_full_report_attempt_rechecks_empty_balance_atomically(self):
+        account_id = "telegram-empty-balance-attempt"
+        wallet.initialize_wallet_storage()
+        with wallet._connect() as db:
+            db.execute(
+                "INSERT INTO wallets (account_id, paid_checks, gift_checks, updated_at) VALUES (?, 0, 0, 'now')",
+                (account_id,),
+            )
+
+        result = claim_full_report_attempt(
+            account_id=account_id,
+            idempotency_key="no-credit",
+            request_fingerprint="vehicle-a",
+        )
+
+        self.assertEqual(result, "insufficient_balance")
+        with wallet._connect() as db:
+            row = db.execute(
+                "SELECT COUNT(*) AS count FROM wallet_report_attempts WHERE account_id = ?",
+                (account_id,),
+            ).fetchone()
+        self.assertEqual(row["count"], 0)
+
     def test_full_report_provider_attempt_has_one_atomic_owner(self):
         account_id = "telegram-attempt-owner"
         first = claim_full_report_attempt(
