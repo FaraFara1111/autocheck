@@ -60,6 +60,18 @@ def consume_check(*, account_id: str, idempotency_key: str, report_payload: dict
             )
             """
         )
+        db.execute(
+            """
+            CREATE TABLE IF NOT EXISTS wallet_report_attempts (
+                account_id TEXT NOT NULL,
+                idempotency_key TEXT NOT NULL,
+                request_fingerprint TEXT NOT NULL,
+                started_at TEXT NOT NULL,
+                lease_expires_at TEXT NOT NULL,
+                PRIMARY KEY (account_id, idempotency_key)
+            )
+            """
+        )
         db.execute("BEGIN IMMEDIATE")
         columns = {row["name"] for row in db.execute("PRAGMA table_info(wallet_check_charges)")}
         if "report_json" not in columns:
@@ -144,6 +156,17 @@ def consume_check(*, account_id: str, idempotency_key: str, report_payload: dict
                 else "Полный отчёт — списана купленная проверка",
                 now,
             ),
+        )
+        # Persist the debit/report and release the wallet-wide provider lock
+        # in one transaction. A crash after commit cannot strand a paid wallet
+        # behind an unnecessary 15-minute lease.
+        db.execute(
+            """
+            UPDATE wallet_report_attempts
+            SET lease_expires_at = ?
+            WHERE account_id = ? AND idempotency_key = ?
+            """,
+            (now, account_id, idempotency_key),
         )
 
         balance = db.execute(
