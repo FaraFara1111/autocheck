@@ -103,8 +103,31 @@ def prepare_report_idempotency_key(
             (account_id, request_hash),
         ).fetchone()
         if row is not None:
+            existing_key = row["idempotency_key"]
+            previous_request = db.execute(
+                """
+                SELECT status FROM full_report_requests
+                WHERE account_id = ? AND idempotency_key = ?
+                """,
+                (account_id, existing_key),
+            ).fetchone()
+            if previous_request is None or previous_request["status"] != "failed":
+                # Preserve processing and completed slots for safe replay. A
+                # terminal failure, however, must not permanently block a
+                # legacy keyless client that cannot acknowledge/rotate keys.
+                db.commit()
+                return existing_key
+            replacement_key = uuid.uuid4().hex
+            db.execute(
+                """
+                UPDATE full_report_purchase_slots
+                SET idempotency_key = ?, updated_at = ?
+                WHERE account_id = ? AND request_hash = ? AND idempotency_key = ?
+                """,
+                (replacement_key, now, account_id, request_hash, existing_key),
+            )
             db.commit()
-            return row["idempotency_key"]
+            return replacement_key
 
         # Do not let accounts without checks create durable purchase slots.
         # Existing slots are returned above even at zero balance so a
