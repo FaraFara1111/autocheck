@@ -297,10 +297,12 @@ def release_report_request(
     account_id: str,
     idempotency_key: str,
     owner_token: str,
-) -> None:
-    """Release a claim when request throttling rejects work before it starts."""
+) -> dict[str, Any]:
+    """Release an owned claim, or return the state won by a concurrent worker."""
     with _connect() as db:
-        db.execute(
+        _ensure_storage(db)
+        db.execute("BEGIN IMMEDIATE")
+        cursor = db.execute(
             """
             DELETE FROM full_report_requests
             WHERE account_id = ? AND idempotency_key = ?
@@ -308,6 +310,32 @@ def release_report_request(
             """,
             (account_id, idempotency_key, owner_token),
         )
+        if cursor.rowcount == 1:
+            db.commit()
+            return {"status": "released"}
+
+        row = db.execute(
+            """
+            SELECT status, response_json, error_status, error_detail
+            FROM full_report_requests
+            WHERE account_id = ? AND idempotency_key = ?
+            """,
+            (account_id, idempotency_key),
+        ).fetchone()
+        db.commit()
+        if row is None:
+            return {"status": "missing"}
+        if row["status"] == "completed":
+            if row["response_json"] is None:
+                return {"status": "expired"}
+            return {"status": "completed", "response": json.loads(row["response_json"])}
+        if row["status"] == "failed":
+            return {
+                "status": "failed",
+                "error_status": row["error_status"],
+                "error_detail": row["error_detail"],
+            }
+        return {"status": row["status"]}
 
 
 def complete_report_request(
