@@ -12,12 +12,12 @@ from starlette.requests import Request
 try:
     from backend import main, wallet
     from backend.providers.base import ProviderError
-    from backend.report_idempotency import claim_report_request, complete_report_request
+    from backend.report_idempotency import claim_report_request, complete_report_request, fail_report_request
 except ImportError:
     import main
     import wallet
     from providers.base import ProviderError
-    from report_idempotency import claim_report_request, complete_report_request
+    from report_idempotency import claim_report_request, complete_report_request, fail_report_request
 
 
 ACCOUNT = {"account_id": "account-1", "email": "owner@example.com"}
@@ -163,6 +163,59 @@ class FullReportIdempotencyTests(unittest.TestCase):
             result = self._request("error-only-purchase")
 
         self.assertEqual(result["status_code"], 502)
+        self.assertEqual(self._balance(), 3)
+
+    def test_completed_report_with_empty_recognized_section_is_billable_not_found(self):
+        self.provider = self._provider(
+            report={"Task": {"Status": 1}, "probeg": {"error": False, "result": []}}
+        )
+        with patch.object(main, "get_provider", return_value=self.provider):
+            result = self._request("completed-empty-section")
+
+        self.assertEqual(result["status_code"], 200)
+        self.assertEqual(result["json"]["report"]["sections"]["mileage"]["status"], "not_found")
+        self.assertEqual(self.provider.calls, 1)
+        self.assertEqual(self._balance(), 2)
+
+    def test_stale_owner_cannot_persist_terminal_failure_after_lease_transfer(self):
+        first = claim_report_request(
+            account_id=ACCOUNT["account_id"],
+            idempotency_key="stale-failure",
+            request_hash="request-hash",
+        )
+        with wallet._connect() as db:
+            db.execute(
+                """
+                UPDATE full_report_requests
+                SET lease_expires_at = '2020-01-01T00:00:00+00:00'
+                WHERE account_id = ? AND idempotency_key = ?
+                """,
+                (ACCOUNT["account_id"], "stale-failure"),
+            )
+        replacement = claim_report_request(
+            account_id=ACCOUNT["account_id"],
+            idempotency_key="stale-failure",
+            request_hash="request-hash",
+        )
+        outcome = fail_report_request(
+            account_id=ACCOUNT["account_id"],
+            idempotency_key="stale-failure",
+            owner_token=first["owner_token"],
+            error_status=502,
+            error_detail="stale error",
+        )
+        self.assertEqual(replacement["status"], "claimed")
+        self.assertEqual(outcome["status"], "processing")
+        with wallet._connect() as db:
+            row = db.execute(
+                """
+                SELECT status, owner_token FROM full_report_requests
+                WHERE account_id = ? AND idempotency_key = ?
+                """,
+                (ACCOUNT["account_id"], "stale-failure"),
+            ).fetchone()
+        self.assertEqual(row["status"], "processing")
+        self.assertEqual(row["owner_token"], replacement["owner_token"])
         self.assertEqual(self._balance(), 3)
 
     def test_different_keys_create_distinct_purchases(self):
