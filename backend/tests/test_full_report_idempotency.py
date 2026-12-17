@@ -16,14 +16,14 @@ try:
     from backend.abuse_controls import short_report_request_hash
     from backend.wallet_charges import reserve_check
     from backend.providers.base import ProviderError
-    from backend.report_idempotency import (claim_report_request, complete_report_request, fail_report_request, report_request_hash, prepare_report_idempotency_key, acknowledge_report_idempotency_key, release_report_request)
+    from backend.report_idempotency import (claim_report_request, complete_report_request, fail_report_request, report_request_hash, prepare_report_idempotency_key, acknowledge_report_idempotency_key, release_report_request, InsufficientWalletBalanceError)
 except ImportError:
     import main
     import wallet
     from abuse_controls import short_report_request_hash
     from wallet_charges import reserve_check
     from providers.base import ProviderError
-    from report_idempotency import (claim_report_request, complete_report_request, fail_report_request, report_request_hash, prepare_report_idempotency_key, acknowledge_report_idempotency_key, release_report_request)
+    from report_idempotency import (claim_report_request, complete_report_request, fail_report_request, report_request_hash, prepare_report_idempotency_key, acknowledge_report_idempotency_key, release_report_request, InsufficientWalletBalanceError)
 
 
 ACCOUNT = {"account_id": "account-1", "email": "owner@example.com"}
