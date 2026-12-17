@@ -1,4 +1,6 @@
 """Tests for persisted idempotency of full-report purchases."""
+import hashlib
+import json
 import tempfile
 import threading
 import unittest
@@ -11,11 +13,15 @@ from starlette.requests import Request
 
 try:
     from backend import main, wallet
+    from backend.abuse_controls import short_report_request_hash
+    from backend.wallet_charges import reserve_check
     from backend.providers.base import ProviderError
     from backend.report_idempotency import (claim_report_request, complete_report_request, fail_report_request, report_request_hash, prepare_report_idempotency_key, acknowledge_report_idempotency_key, release_report_request)
 except ImportError:
     import main
     import wallet
+    from abuse_controls import short_report_request_hash
+    from wallet_charges import reserve_check
     from providers.base import ProviderError
     from report_idempotency import (claim_report_request, complete_report_request, fail_report_request, report_request_hash, prepare_report_idempotency_key, acknowledge_report_idempotency_key, release_report_request)
 
@@ -94,6 +100,63 @@ class FullReportIdempotencyTests(unittest.TestCase):
 
     def _balance(self):
         return wallet.get_wallet_balance(account_id=ACCOUNT["account_id"])["total_checks"]
+
+    def test_short_report_hash_keeps_legacy_vin_and_plate_fingerprint(self):
+        vin = VIN
+        plate = "А123АА777"
+        legacy_payload = json.dumps(
+            {"vin": vin, "plate": plate},
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        expected = hashlib.sha256(legacy_payload.encode("utf-8")).hexdigest()
+        self.assertEqual(short_report_request_hash(vin=vin, plate=plate), expected)
+        self.assertNotEqual(
+            short_report_request_hash(vin=vin, plate=plate),
+            report_request_hash(vin=vin, plate=plate),
+        )
+
+    def test_stale_owner_cannot_reserve_wallet_after_lease_transfer(self):
+        first = claim_report_request(
+            account_id=ACCOUNT["account_id"],
+            idempotency_key="stale-reservation-owner",
+            request_hash="request-hash",
+        )
+        with wallet._connect() as db:
+            db.execute(
+                """
+                UPDATE full_report_requests
+                SET lease_expires_at = '2020-01-01T00:00:00+00:00'
+                WHERE account_id = ? AND idempotency_key = ?
+                """,
+                (ACCOUNT["account_id"], "stale-reservation-owner"),
+            )
+        replacement = claim_report_request(
+            account_id=ACCOUNT["account_id"],
+            idempotency_key="stale-reservation-owner",
+            request_hash="request-hash",
+        )
+        stale = reserve_check(
+            account_id=ACCOUNT["account_id"],
+            idempotency_key="stale-reservation-owner",
+            owner_token=first["owner_token"],
+        )
+        self.assertEqual(stale, {"success": False, "status": "processing"})
+        self.assertEqual(self._balance(), 3)
+        with wallet._connect() as db:
+            count = db.execute(
+                "SELECT COUNT(*) AS count FROM wallet_check_reservations WHERE account_id = ?",
+                (ACCOUNT["account_id"],),
+            ).fetchone()["count"]
+        self.assertEqual(count, 0)
+        current = reserve_check(
+            account_id=ACCOUNT["account_id"],
+            idempotency_key="stale-reservation-owner",
+            owner_token=replacement["owner_token"],
+        )
+        self.assertTrue(current["success"])
+        self.assertEqual(self._balance(), 2)
 
     def test_report_request_hash_normalizes_case_and_blank_optional_values(self):
         self.assertEqual(
@@ -476,7 +539,13 @@ class FullReportIdempotencyTests(unittest.TestCase):
 
         self.assertEqual(result["status_code"], 409)
         self.assertNotIn("X-AutoCheck-Idempotency-Terminal", result["headers"])
-        self.assertEqual(self._balance(), 3)
+        self.assertEqual(self._balance(), 2)
+        with wallet._connect() as db:
+            reservations = db.execute(
+                "SELECT COUNT(*) AS count FROM wallet_check_reservations WHERE account_id = ?",
+                (ACCOUNT["account_id"],),
+            ).fetchone()["count"]
+        self.assertEqual(reservations, 1)
 
     def test_incomplete_report_is_persisted_and_never_charged(self):
         self.provider = self._provider(report={"Task": {"Status": 1}})

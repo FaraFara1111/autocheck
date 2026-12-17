@@ -102,6 +102,12 @@ def prepare_report_idempotency_key(
             )
             """
         )
+        db.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_full_report_purchase_slots_account_key
+            ON full_report_purchase_slots(account_id, idempotency_key)
+            """
+        )
         db.execute("BEGIN IMMEDIATE")
         # Reclaim abandoned preparation slots and old failed attempts. Neither
         # can represent a successful debit; completed tombstones remain forever

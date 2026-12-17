@@ -28,6 +28,7 @@ try:
         configured_budget,
         ensure_provider_budget_available,
         get_provider_result,
+        short_report_request_hash,
         provider_price_to_minor,
         reserve_provider_spend,
         settle_provider_spend,
@@ -78,6 +79,7 @@ except ImportError:
         configured_budget,
         ensure_provider_budget_available,
         get_provider_result,
+        short_report_request_hash,
         provider_price_to_minor,
         reserve_provider_spend,
         settle_provider_spend,
@@ -373,7 +375,7 @@ def check_car(
     if not re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", key):
         raise HTTPException(status_code=400, detail="Некорректный Idempotency-Key")
     request_id = hashlib.sha256(key.encode("utf-8")).hexdigest()
-    request_hash = report_request_hash(vin=car.vin, plate=car.plate)
+    request_hash = short_report_request_hash(vin=car.vin, plate=car.plate)
     try:
         cached_result = get_provider_result(
             request_id=request_id,
@@ -721,7 +723,17 @@ def check_car_full(
         # Same-key retries reuse their hold; distinct keys cannot reserve the
         # same final check. The hold is finalized on success or refunded on a
         # terminal provider/validation failure.
-        reserve_check(account_id=account_id, idempotency_key=request_key)
+        reservation = reserve_check(
+            account_id=account_id,
+            idempotency_key=request_key,
+            owner_token=owner_token,
+        )
+        if not reservation.get("success"):
+            raise HTTPException(
+                status_code=409,
+                detail="Владение запросом изменилось; повторите запрос с тем же ключом",
+                headers={"Retry-After": "2"},
+            )
     except ValueError:
         release_outcome = release_report_request(
             account_id=account_id,

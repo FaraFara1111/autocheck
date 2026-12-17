@@ -557,6 +557,19 @@ def _encode_json(response: dict) -> str:
     return json.dumps(response, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
 
 
+def short_report_request_hash(*, vin: str | None, plate: str | None) -> str:
+    """Preserve the historical short-report fingerprint, including VIN+plate."""
+    import json
+
+    payload = json.dumps(
+        {"vin": vin, "plate": plate},
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
 def get_provider_result(*, request_id: str, request_hash: str) -> dict | None:
     """Read a completed idempotent response from the authoritative ledger."""
     def read(db):

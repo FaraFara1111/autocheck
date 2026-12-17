@@ -65,23 +65,40 @@ def _create_reservation_storage(db) -> None:
     )
 
 
-def reserve_check(*, account_id: str, idempotency_key: str) -> dict[str, Any]:
-    """Atomically hold one wallet check before contacting the paid provider.
-
-    Repeated attempts with the same idempotency key reuse the existing hold.
-    A hold remains in place while a processing lease is recovered, preventing
-    a second distinct purchase from spending the same final check.
-    """
+def reserve_check(
+    *,
+    account_id: str,
+    idempotency_key: str,
+    owner_token: str,
+) -> dict[str, Any]:
+    """Hold one check only while this transaction still owns a processing claim."""
     if not account_id or len(account_id) > 128:
         raise ValueError("Некорректный идентификатор аккаунта")
     if not idempotency_key or len(idempotency_key) > 128:
         raise ValueError("Некорректный ключ операции")
+    if not owner_token or len(owner_token) > 128:
+        raise ValueError("Некорректный владелец операции")
     initialize_wallet_storage()
     now = datetime.now(timezone.utc).isoformat()
     with _connect() as db:
         _create_charge_storage(db)
         _create_reservation_storage(db)
         db.execute("BEGIN IMMEDIATE")
+        request = db.execute(
+            """
+            SELECT status, owner_token
+            FROM full_report_requests
+            WHERE account_id = ? AND idempotency_key = ?
+            """,
+            (account_id, idempotency_key),
+        ).fetchone()
+        if request is None:
+            db.commit()
+            return {"success": False, "status": "missing"}
+        if request["status"] != "processing" or request["owner_token"] != owner_token:
+            db.commit()
+            return {"success": False, "status": request["status"]}
+
         charged = db.execute(
             "SELECT source FROM wallet_check_charges WHERE account_id = ? AND idempotency_key = ?",
             (account_id, idempotency_key),
@@ -116,7 +133,6 @@ def reserve_check(*, account_id: str, idempotency_key: str) -> dict[str, Any]:
         )
         db.commit()
     return {"success": True, "reserved": True, "reserved_from": source}
-
 
 def _release_check_reservation_in_transaction(db, *, account_id: str, idempotency_key: str, now: str) -> bool:
     """Refund a hold exactly once. Caller owns the active write transaction."""
