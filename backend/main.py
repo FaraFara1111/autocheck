@@ -42,6 +42,9 @@ try:
         complete_report_request,
         fail_report_request,
         validate_idempotency_key,
+        report_request_hash,
+        prepare_report_idempotency_key,
+        acknowledge_report_idempotency_key,
     )
     from .providers import get_provider, get_provider_status
     from .providers.base import ProviderError, ProviderNotConfigured
@@ -363,13 +366,7 @@ def check_car(
     if not re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", key):
         raise HTTPException(status_code=400, detail="Некорректный Idempotency-Key")
     request_id = hashlib.sha256(key.encode("utf-8")).hexdigest()
-    request_payload = json.dumps(
-        {"vin": car.vin, "plate": car.plate},
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    )
-    request_hash = hashlib.sha256(request_payload.encode("utf-8")).hexdigest()
+    request_hash = report_request_hash(vin=car.vin, plate=car.plate)
     try:
         cached_result = get_provider_result(
             request_id=request_id,
@@ -551,6 +548,58 @@ def check_car(
             ),
         ) from error
     return saved["response"]
+
+
+class ReportKeyAcknowledgement(BaseModel):
+    vin: str | None = None
+    plate: str | None = None
+    idempotency_key: str
+
+
+@app.post("/check-car/full/prepare")
+def prepare_full_report_key(
+    car: CarRequest,
+    account=Depends(current_account),
+):
+    """Return the shared active idempotency key for this account and vehicle."""
+    request_hash = report_request_hash(vin=car.vin, plate=car.plate)
+    try:
+        key = prepare_report_idempotency_key(
+            account_id=account["account_id"],
+            request_hash=request_hash,
+        )
+    except Exception as error:
+        logger.exception("Could not prepare full-report idempotency key")
+        raise HTTPException(
+            status_code=503,
+            detail="Не удалось подготовить безопасный повтор покупки. Попробуйте позже.",
+        ) from error
+    return {"idempotency_key": key}
+
+
+@app.post("/check-car/full/acknowledge")
+def acknowledge_full_report_key(
+    payload: ReportKeyAcknowledgement,
+    account=Depends(current_account),
+):
+    """Retire a key only if it is still active and its report is terminal."""
+    try:
+        key = validate_idempotency_key(payload.idempotency_key)
+        request_hash = report_request_hash(vin=payload.vin, plate=payload.plate)
+        acknowledged = acknowledge_report_idempotency_key(
+            account_id=account["account_id"],
+            request_hash=request_hash,
+            idempotency_key=key,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    except Exception as error:
+        logger.exception("Could not acknowledge full-report idempotency key")
+        raise HTTPException(
+            status_code=503,
+            detail="Не удалось подтвердить получение отчёта. Повторите позже.",
+        ) from error
+    return {"acknowledged": acknowledged}
 
 
 @app.post("/check-car/full")
