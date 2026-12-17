@@ -63,13 +63,19 @@ class AuthApi {
     await _storage.delete(key: _sessionKey);
   }
 
-  static Future<void> _writeAccountId(String accountId) async {
+  static Future<void> _writeAccountIdForToken(
+      String token, String accountId) async {
     final session = await _readStoredSession();
     if (session != null) {
+      // Do not attach an old request's account ID to a newly logged-in user.
+      if (session['access_token']?.toString() != token) return;
       session['account_id'] = accountId;
       await _storage.write(key: _sessionKey, value: jsonEncode(session));
     } else {
-      await _storage.write(key: _accountIdKey, value: accountId);
+      final currentToken = await _storage.read(key: _tokenKey);
+      if (currentToken == token) {
+        await _storage.write(key: _accountIdKey, value: accountId);
+      }
     }
   }
 
@@ -103,18 +109,24 @@ class AuthApi {
     String? vin,
     String? plate,
   }) async {
-    final token = await readToken();
+    // Read token and account ID from the same committed session snapshot.
+    final session = await _readStoredSession();
+    final token = session != null
+        ? session['access_token']?.toString()
+        : await _storage.read(key: _tokenKey);
     if (token == null || token.isEmpty) {
       throw const AuthException('Войдите в аккаунт');
     }
-    var accountId = await _readAccountId();
+    var accountId = session != null
+        ? session['account_id']?.toString()
+        : await _storage.read(key: _accountIdKey);
     if (accountId == null || accountId.isEmpty) {
-      final profile = await me();
+      final profile = await _send('GET', '/auth/me', token: token);
       accountId = profile['account_id']?.toString();
       if (accountId == null || accountId.isEmpty) {
         throw const AuthException('Не удалось определить аккаунт для безопасного повтора покупки');
       }
-      await _writeAccountId(accountId);
+      await _writeAccountIdForToken(token, accountId);
     }
     final keyStorageName = _fullReportKeyStorageName(accountId, vin, plate);
     final existingRequest = _fullReportRequests[keyStorageName];
