@@ -2,7 +2,7 @@ name: Flutter Android build
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, fix/full-report-idempotency-v2]
     types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
