@@ -393,6 +393,20 @@ class FullReportIdempotencyTests(unittest.TestCase):
         self.assertEqual(self.provider.calls, 1)
         self.assertEqual(self._balance(), 2)
 
+    def test_unrecognized_provider_fields_are_preserved_in_paid_report(self):
+        raw_report = {
+            "Task": {"Status": 1},
+            "custom_vehicle_history": [{"event": "registration", "year": 2020}],
+        }
+        self.provider = self._provider(report=raw_report)
+        with patch.object(main, "get_provider", return_value=self.provider):
+            result = self._request("preserve-unknown-provider-data")
+
+        self.assertEqual(result["status_code"], 200)
+        self.assertEqual(result["json"]["report"]["provider_raw"], raw_report)
+        self.assertEqual(self.provider.calls, 1)
+        self.assertEqual(self._balance(), 2)
+
     def test_stale_owner_cannot_persist_terminal_failure_after_lease_transfer(self):
         first = claim_report_request(
             account_id=ACCOUNT["account_id"],
