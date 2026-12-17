@@ -239,6 +239,21 @@ def claim_full_report_attempt(
                 return "uncertain"
             return "in_progress" if expiry > now else "uncertain"
 
+        # Serialize distinct full-report purchases for one wallet. Without
+        # this guard two different keys can both observe the last credit and
+        # call the paid provider before only one debit succeeds.
+        active = db.execute(
+            """
+            SELECT 1 FROM wallet_report_attempts
+            WHERE account_id = ? AND lease_expires_at > ?
+            LIMIT 1
+            """,
+            (account_id, timestamp),
+        ).fetchone()
+        if active is not None:
+            db.commit()
+            return "in_progress"
+
         db.execute(
             """
             INSERT INTO wallet_report_attempts
@@ -249,3 +264,20 @@ def claim_full_report_attempt(
         )
         db.commit()
     return "claimed"
+
+def complete_full_report_attempt(*, account_id: str, idempotency_key: str) -> None:
+    """Release the per-account provider lock after the debit and report are durable."""
+    initialize_wallet_storage()
+    now = datetime.now(timezone.utc).isoformat()
+    with _connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute(
+            """
+            UPDATE wallet_report_attempts
+            SET lease_expires_at = ?
+            WHERE account_id = ? AND idempotency_key = ?
+            """,
+            (now, account_id, idempotency_key),
+        )
+        db.commit()
+
