@@ -321,6 +321,24 @@ class TelegramAccountTests(unittest.TestCase):
         self.assertEqual(saved["chat_id"], 556)
         self.assertIn("Добро пожаловать в AutoCheck", saved["response_text"])
 
+    def test_help_update_recovers_after_claim_before_reply_save(self):
+        update = {
+            "update_id": 7012,
+            "message": {
+                "chat": {"id": 561, "type": "private"},
+                "from": {"id": 561, "first_name": "Test"},
+                "text": "/help",
+            },
+        }
+        self.assertTrue(claim_telegram_update(update_id=7012))
+
+        with patch("backend.telegram_bot._api_call") as api_call:
+            process_update(update)
+
+        api_call.assert_called_once()
+        saved = get_telegram_update_response(update_id=7012)
+        self.assertIn("/short VIN", saved["response_text"])
+
     def test_start_creates_account_and_duplicate_update_replays_saved_reply(self):
         update = {
             "update_id": 7001,
