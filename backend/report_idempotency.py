@@ -180,11 +180,44 @@ def prepare_report_idempotency_key(
         if row is not None:
             existing_key = row["idempotency_key"]
             pending_refresh_key = row["pending_refresh_key"]
-            if force_refresh and pending_refresh_key:
-                # A previous refresh was prepared but has not yet been claimed.
-                # Reuse it; ordinary prepares continue replaying the old report.
-                db.commit()
-                return pending_refresh_key
+            if pending_refresh_key:
+                pending_request = db.execute(
+                    """
+                    SELECT status FROM full_report_requests
+                    WHERE account_id = ? AND idempotency_key = ?
+                    """,
+                    (account_id, pending_refresh_key),
+                ).fetchone()
+                pending_status = pending_request["status"] if pending_request else None
+                if pending_status == "completed":
+                    # A completed pending request should become the active
+                    # replay target; completion normally performs this atomically.
+                    db.execute(
+                        """
+                        UPDATE full_report_purchase_slots
+                        SET idempotency_key = ?, pending_refresh_key = NULL, updated_at = ?
+                        WHERE account_id = ? AND request_hash = ? AND pending_refresh_key = ?
+                        """,
+                        (pending_refresh_key, now, account_id, request_hash, pending_refresh_key),
+                    )
+                    db.commit()
+                    return pending_refresh_key
+                if pending_status == "failed":
+                    # A failed refresh never replaces the previous paid report.
+                    db.execute(
+                        """
+                        UPDATE full_report_purchase_slots
+                        SET pending_refresh_key = NULL, updated_at = ?
+                        WHERE account_id = ? AND request_hash = ? AND pending_refresh_key = ?
+                        """,
+                        (now, account_id, request_hash, pending_refresh_key),
+                    )
+                    pending_refresh_key = None
+                elif force_refresh:
+                    # Reuse a prepared/in-flight refresh. Ordinary prepares
+                    # continue replaying the old paid report.
+                    db.commit()
+                    return pending_refresh_key
             previous_request = db.execute(
                 """
                 SELECT status, response_json FROM full_report_requests
@@ -405,17 +438,6 @@ def claim_report_request(
                     now,
                 ),
             )
-            # Promote a prepared refresh only when its own request is claimed.
-            # Until this transaction, ordinary prepares keep replaying the old
-            # completed purchase and cannot accidentally trigger a new charge.
-            db.execute(
-                """
-                UPDATE full_report_purchase_slots
-                SET idempotency_key = ?, pending_refresh_key = NULL, updated_at = ?
-                WHERE account_id = ? AND request_hash = ? AND pending_refresh_key = ?
-                """,
-                (idempotency_key, now, account_id, request_hash, idempotency_key),
-            )
             db.commit()
             return {"status": "claimed", "owner_token": owner_token}
 
@@ -583,6 +605,16 @@ def complete_report_request(
             WHERE account_id = ? AND idempotency_key = ? AND owner_token = ?
             """,
             (response_json, now, account_id, idempotency_key, owner_token),
+        )
+        # Promote a pending refresh only after the provider result is valid and
+        # the wallet debit plus completed response have committed together.
+        db.execute(
+            """
+            UPDATE full_report_purchase_slots
+            SET idempotency_key = ?, pending_refresh_key = NULL, updated_at = ?
+            WHERE account_id = ? AND pending_refresh_key = ?
+            """,
+            (idempotency_key, now, account_id, idempotency_key),
         )
         db.commit()
     return {"status": "completed", "response": response}
