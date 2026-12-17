@@ -376,6 +376,107 @@ class FullReportIdempotencyTests(unittest.TestCase):
         self.assertEqual(refreshed["response"]["report"]["version"], 2)
         self.assertEqual(self._balance(), 1)
 
+    def test_failed_refresh_reservation_keeps_old_paid_report_replayable(self):
+        request_hash = report_request_hash(vin=VIN, plate=None)
+        old_key = prepare_report_idempotency_key(
+            account_id=ACCOUNT["account_id"],
+            request_hash=request_hash,
+        )
+        old_claim = claim_report_request(
+            account_id=ACCOUNT["account_id"],
+            idempotency_key=old_key,
+            request_hash=request_hash,
+        )
+        old_result = complete_report_request(
+            account_id=ACCOUNT["account_id"],
+            idempotency_key=old_key,
+            owner_token=old_claim["owner_token"],
+            response={"status": "full", "report": {"version": 1}},
+        )
+        pending_key = prepare_report_idempotency_key(
+            account_id=ACCOUNT["account_id"],
+            request_hash=request_hash,
+            force_refresh=True,
+        )
+
+        # Another purchase can consume the last check after prepare but before
+        # this refresh reserves it. A failed reservation must not retire the
+        # previous completed report or lose the user's paid result.
+        with wallet._connect() as db:
+            db.execute(
+                "UPDATE wallets SET paid_checks = 0, gift_checks = 0 WHERE account_id = ?",
+                (ACCOUNT["account_id"],),
+            )
+        pending_claim = claim_report_request(
+            account_id=ACCOUNT["account_id"],
+            idempotency_key=pending_key,
+            request_hash=request_hash,
+        )
+        with self.assertRaises(ValueError):
+            reserve_check(
+                account_id=ACCOUNT["account_id"],
+                idempotency_key=pending_key,
+                owner_token=pending_claim["owner_token"],
+            )
+        self.assertEqual(
+            release_report_request(
+                account_id=ACCOUNT["account_id"],
+                idempotency_key=pending_key,
+                owner_token=pending_claim["owner_token"],
+            )["status"],
+            "released",
+        )
+
+        self.assertEqual(
+            prepare_report_idempotency_key(
+                account_id=ACCOUNT["account_id"],
+                request_hash=request_hash,
+            ),
+            old_key,
+        )
+        replay = claim_report_request(
+            account_id=ACCOUNT["account_id"],
+            idempotency_key=old_key,
+            request_hash=request_hash,
+        )
+        self.assertEqual(replay["status"], "completed")
+        self.assertEqual(replay["response"], old_result["response"])
+
+        # Once the wallet is replenished, the still-pending key can be retried.
+        with wallet._connect() as db:
+            db.execute(
+                "UPDATE wallets SET paid_checks = 1, gift_checks = 0 WHERE account_id = ?",
+                (ACCOUNT["account_id"],),
+            )
+        self.assertEqual(
+            prepare_report_idempotency_key(
+                account_id=ACCOUNT["account_id"],
+                request_hash=request_hash,
+                force_refresh=True,
+            ),
+            pending_key,
+        )
+        retry_claim = claim_report_request(
+            account_id=ACCOUNT["account_id"],
+            idempotency_key=pending_key,
+            request_hash=request_hash,
+        )
+        self.assertEqual(retry_claim["status"], "claimed")
+        reservation = reserve_check(
+            account_id=ACCOUNT["account_id"],
+            idempotency_key=pending_key,
+            owner_token=retry_claim["owner_token"],
+        )
+        self.assertTrue(reservation["success"])
+        refreshed = complete_report_request(
+            account_id=ACCOUNT["account_id"],
+            idempotency_key=pending_key,
+            owner_token=retry_claim["owner_token"],
+            response={"status": "full", "report": {"version": 2}},
+        )
+        self.assertEqual(refreshed["response"]["report"]["version"], 2)
+        self.assertEqual(self._balance(), 0)
+
     def test_concurrent_refresh_prepares_reuse_one_pending_key(self):
         request_hash = report_request_hash(vin=VIN, plate=None)
         old_key = prepare_report_idempotency_key(
