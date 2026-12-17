@@ -191,6 +191,7 @@ def _format_short(result: dict[str, Any]) -> str:
 
 
 def _format_full(result: dict[str, Any]) -> str:
+    """Render the normalized report without collapsing nested sections into one line."""
     lines = [
         "Полный отчёт AutoCheck получен.",
         f"VIN: {result.get('vin') or 'не указан'}",
@@ -198,14 +199,44 @@ def _format_full(result: dict[str, Any]) -> str:
         "Списана 1 проверка с баланса.",
     ]
     report = result.get("report")
-    if isinstance(report, dict):
-        for key, value in report.items():
-            if value not in (None, "", [], {}):
-                rendered = json.dumps(value, ensure_ascii=False, default=str)
-                lines.append(f"{key}: {rendered}")
-    else:
+    if not isinstance(report, dict):
         lines.append(json.dumps(result, ensure_ascii=False, default=str))
-    return "\n".join(lines)
+        return "\\n".join(lines)
+
+    vehicle = report.get("vehicle")
+    if isinstance(vehicle, dict):
+        lines.append("\\nАвтомобиль:")
+        for key, value in vehicle.items():
+            if value not in (None, "", [], {}):
+                lines.append(f"  {key}: {json.dumps(value, ensure_ascii=False, default=str)}")
+
+    sections = report.get("sections")
+    if isinstance(sections, dict):
+        for section_name, section in sections.items():
+            if not isinstance(section, dict):
+                if section not in (None, "", [], {}):
+                    lines.append(f"\\n{section_name}: {json.dumps(section, ensure_ascii=False, default=str)}")
+                continue
+            status = section.get("status", "unknown")
+            message = section.get("message", "")
+            lines.append(f"\\n{section_name}: {status}")
+            if message:
+                lines.append(f"  {message}")
+            if section.get("source"):
+                lines.append(f"  Источник: {section['source']}")
+            data = section.get("data")
+            if data not in (None, "", [], {}):
+                rendered = json.dumps(data, ensure_ascii=False, default=str, indent=2)
+                lines.append("  Данные:")
+                lines.extend(f"    {line}" for line in rendered.splitlines())
+    else:
+        # Keep compatibility with older or provider-specific report shapes.
+        for key, value in report.items():
+            if key not in {"generated_at"} and value not in (None, "", [], {}):
+                lines.append(f"\\n{key}: {json.dumps(value, ensure_ascii=False, default=str, indent=2)}")
+    if report.get("generated_at"):
+        lines.append(f"\\nДата формирования: {report['generated_at']}")
+    return "\\n".join(lines)
 
 
 def _handle_message(message: dict[str, Any], update_id: int) -> None:
