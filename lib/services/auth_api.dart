@@ -66,7 +66,10 @@ class AuthApi {
     }
     final keyStorageName = _fullReportKeyStorageName(accountId, vin, plate);
     final existingRequest = _fullReportRequests[keyStorageName];
-    if (existingRequest != null) return existingRequest;
+    if (existingRequest != null) {
+      final result = await existingRequest;
+      return {...result, '_autocheck_account_id': accountId};
+    }
 
     final request = _performFullReport(
       token: token,
