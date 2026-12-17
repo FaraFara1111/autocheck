@@ -631,7 +631,7 @@ def check_car_full(
     # consume the same per-account request quota as fresh provider operations.
     enforce_rate_limit(http_request, action="full_report", limit=3, window_seconds=300)
 
-    if idempotency_key:
+    if idempotency_key_header or idempotency_key:
         previous_purchase = get_charged_report(
             account_id=account["account_id"],
             idempotency_key=charge_key,
