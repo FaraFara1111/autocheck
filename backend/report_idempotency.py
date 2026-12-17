@@ -197,6 +197,15 @@ def prepare_report_idempotency_key(
             if previous_request["status"] == "completed" and not rotate_completed:
                 db.commit()
                 return existing_key
+            if (
+                previous_request["status"] == "completed"
+                and previous_request["response_json"] is None
+                and pending_refresh_key
+            ):
+                # If the old payload has expired, a previously confirmed
+                # pending refresh is now the only usable result path.
+                db.commit()
+                return pending_refresh_key
 
             # A fresh billable purchase requires an available check. Check this
             # before changing the active slot, so a 402 never strands the user.
