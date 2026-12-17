@@ -103,6 +103,35 @@ def prepare_report_idempotency_key(
             """
         )
         db.execute("BEGIN IMMEDIATE")
+        # Reclaim abandoned preparation slots and old failed attempts. Neither
+        # can represent a successful debit; completed tombstones remain forever
+        # so an old successful key can never become a second purchase.
+        retention_cutoff = (datetime.now(timezone.utc) - timedelta(days=90)).isoformat()
+        db.execute(
+            """
+            DELETE FROM full_report_purchase_slots
+            WHERE updated_at < ?
+              AND NOT EXISTS (
+                  SELECT 1 FROM full_report_requests r
+                  WHERE r.account_id = full_report_purchase_slots.account_id
+                    AND r.idempotency_key = full_report_purchase_slots.idempotency_key
+                    AND r.status IN ('processing', 'completed')
+              )
+            """,
+            (retention_cutoff,),
+        )
+        db.execute(
+            """
+            DELETE FROM full_report_requests
+            WHERE status = 'failed' AND updated_at < ?
+              AND NOT EXISTS (
+                  SELECT 1 FROM full_report_purchase_slots s
+                  WHERE s.account_id = full_report_requests.account_id
+                    AND s.idempotency_key = full_report_requests.idempotency_key
+              )
+            """,
+            (retention_cutoff,),
+        )
         row = db.execute(
             """
             SELECT idempotency_key FROM full_report_purchase_slots
