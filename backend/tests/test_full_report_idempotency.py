@@ -552,6 +552,35 @@ class FullReportIdempotencyTests(unittest.TestCase):
         self.assertEqual(stale["error_detail"], "stored insufficient balance")
         self.assertEqual(self._balance(), 3)
 
+    def test_distinct_concurrent_purchases_cannot_spend_the_same_last_check(self):
+        with wallet._connect() as db:
+            db.execute(
+                "UPDATE wallets SET paid_checks = 1, gift_checks = 0 WHERE account_id = ?",
+                (ACCOUNT["account_id"],),
+            )
+        entered = threading.Event()
+        release = threading.Event()
+        self.provider = self._provider(entered=entered, release=release)
+        with patch.object(main, "get_provider", return_value=self.provider):
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                first_future = pool.submit(self._request, "last-check-a")
+                self.assertTrue(entered.wait(timeout=5))
+                second = self._request("last-check-b", vin="1HGCM82633A004352")
+                self.assertEqual(second["status_code"], 402)
+                self.assertEqual(self.provider.calls, 1)
+                release.set()
+                first = first_future.result(timeout=5)
+
+        self.assertEqual(first["status_code"], 200)
+        self.assertEqual(self.provider.calls, 1)
+        self.assertEqual(self._balance(), 0)
+        with wallet._connect() as db:
+            reservations = db.execute(
+                "SELECT COUNT(*) AS count FROM wallet_check_reservations WHERE account_id = ?",
+                (ACCOUNT["account_id"],),
+            ).fetchone()["count"]
+        self.assertEqual(reservations, 0)
+
     def test_different_keys_create_distinct_purchases(self):
         with patch.object(main, "get_provider", return_value=self.provider):
             first = self._request("purchase-a")
