@@ -65,7 +65,7 @@ def report_request_hash(*, vin: str | None, plate: str | None) -> str:
     # Match the canonical values accepted by CarRequest: trim and uppercase,
     # and treat an empty optional plate/VIN exactly like a missing value.
     normalized_vin = vin.strip().upper() if isinstance(vin, str) and vin.strip() else None
-    normalized_plate = re.sub(r"[\\s-]", "", plate.strip().upper()) if isinstance(plate, str) and plate.strip() else None
+    normalized_plate = re.sub(r"[\s-]", "", plate.strip().upper()) if isinstance(plate, str) and plate.strip() else None
     payload = json.dumps(
         {"vin": normalized_vin, "plate": normalized_plate},
         ensure_ascii=False,
