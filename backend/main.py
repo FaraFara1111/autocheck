@@ -583,9 +583,11 @@ def prepare_full_report_key(
 @app.post("/check-car/full/acknowledge")
 def acknowledge_full_report_key(
     payload: ReportKeyAcknowledgement,
+    http_request: Request,
     account=Depends(current_account),
 ):
     """Retire a key only if it is still active and its report is terminal."""
+    enforce_rate_limit(http_request, action="full_report_acknowledge", limit=10, window_seconds=300)
     try:
         key = validate_idempotency_key(payload.idempotency_key)
         request_hash = report_request_hash(vin=payload.vin, plate=payload.plate)
