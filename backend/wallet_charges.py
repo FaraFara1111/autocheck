@@ -1,14 +1,34 @@
 """Atomic, idempotent wallet debit for successful full vehicle reports."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
+import os
 from typing import Any
 
 try:
     from .wallet import _connect, initialize_wallet_storage
 except ImportError:
     from wallet import _connect, initialize_wallet_storage
+
+
+def _expire_stored_reports(db) -> None:
+    """Remove raw report payloads after a bounded recovery window; retain charge history."""
+    try:
+        retention_days = int(os.getenv("AUTOCHECK_FULL_REPORT_RETENTION_DAYS", "30"))
+    except (TypeError, ValueError):
+        retention_days = 30
+    if retention_days < 1 or retention_days > 3650:
+        retention_days = 30
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=retention_days)).isoformat()
+    db.execute(
+        """
+        UPDATE wallet_check_charges
+        SET report_json = NULL
+        WHERE report_json IS NOT NULL AND created_at < ?
+        """,
+        (cutoff,),
+    )
 
 
 def consume_check(*, account_id: str, idempotency_key: str, report_payload: dict[str, Any] | None = None, request_fingerprint: str | None = None) -> dict[str, Any]:
@@ -46,6 +66,7 @@ def consume_check(*, account_id: str, idempotency_key: str, report_payload: dict
             db.execute("ALTER TABLE wallet_check_charges ADD COLUMN report_json TEXT")
         if "request_fingerprint" not in columns:
             db.execute("ALTER TABLE wallet_check_charges ADD COLUMN request_fingerprint TEXT")
+        _expire_stored_reports(db)
 
         previous = db.execute(
             """
@@ -167,6 +188,7 @@ def get_charged_report(*, account_id: str, idempotency_key: str, request_fingerp
             db.execute("ALTER TABLE wallet_check_charges ADD COLUMN report_json TEXT")
         if "request_fingerprint" not in columns:
             db.execute("ALTER TABLE wallet_check_charges ADD COLUMN request_fingerprint TEXT")
+        _expire_stored_reports(db)
         row = db.execute(
             """
             SELECT report_json, request_fingerprint FROM wallet_check_charges
