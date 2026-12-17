@@ -700,11 +700,27 @@ def check_car_full(
     if balance["total_checks"] < 1:
         # No supplier call or debit has happened. Release only this processing
         # claim so the same stable key can be retried after a top-up.
-        release_report_request(
+        release_outcome = release_report_request(
             account_id=account_id,
             idempotency_key=request_key,
             owner_token=owner_token,
         )
+        if release_outcome.get("status") == "completed":
+            return release_outcome["response"]
+        if release_outcome.get("status") == "failed":
+            raise HTTPException(
+                status_code=release_outcome["error_status"],
+                detail=release_outcome["error_detail"],
+                headers={"X-AutoCheck-Idempotency-Terminal": "true"},
+            )
+        if release_outcome.get("status") != "released":
+            # Another worker may have acquired or completed this claim between
+            # the balance read and release. Never return a stale 402 in that case.
+            raise HTTPException(
+                status_code=409,
+                detail="Состояние покупки изменилось; повторите запрос с тем же ключом",
+                headers={"Retry-After": "2"},
+            )
         raise HTTPException(
             status_code=402,
             detail="Недостаточно проверок на балансе для полного отчёта",
