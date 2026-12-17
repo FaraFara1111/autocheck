@@ -110,7 +110,12 @@ def acknowledge_report_idempotency_key(
     request_hash: str,
     idempotency_key: str,
 ) -> bool:
-    """Retire only the exact active key, and only after its request is terminal."""
+    """Acknowledge terminal requests; keep successful keys for safe replay.
+
+    Failed requests may release their slot because they never debit the wallet.
+    Successful requests retain their key so a lost acknowledgement cannot turn
+    a retry from another tab into a second purchase.
+    """
     initialize_wallet_storage()
     with _connect() as db:
         _ensure_storage(db)
@@ -136,6 +141,12 @@ def acknowledge_report_idempotency_key(
         if request is None or request["status"] not in {"completed", "failed"}:
             db.commit()
             return False
+        if request["status"] == "completed":
+            # Keep successful purchases bound to the same key. If the ack
+            # response is lost, another tab/retry must replay this report,
+            # never create a fresh billable purchase implicitly.
+            db.commit()
+            return True
         cursor = db.execute(
             """
             DELETE FROM full_report_purchase_slots
@@ -166,6 +177,19 @@ def claim_report_request(
     with _connect() as db:
         _ensure_storage(db)
         db.execute("BEGIN IMMEDIATE")
+        # Keep the idempotency tombstone indefinitely, but discard bulky
+        # report payloads after 90 days. An expired key must never be treated
+        # as a new purchase because that could charge the customer twice.
+        payload_cutoff = (now_dt - timedelta(days=90)).isoformat()
+        db.execute(
+            """
+            UPDATE full_report_requests
+            SET response_json = NULL, updated_at = ?
+            WHERE status = 'completed' AND response_json IS NOT NULL
+              AND updated_at < ?
+            """,
+            (now, payload_cutoff),
+        )
         row = db.execute(
             """
             SELECT * FROM full_report_requests
@@ -201,6 +225,8 @@ def claim_report_request(
 
         if row["status"] == "completed":
             db.commit()
+            if row["response_json"] is None:
+                return {"status": "expired"}
             return {
                 "status": "completed",
                 "response": json.loads(row["response_json"]),
