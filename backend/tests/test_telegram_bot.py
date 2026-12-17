@@ -278,6 +278,37 @@ class TelegramAccountTests(unittest.TestCase):
         self.assertEqual(blocked, "in_progress")
         self.assertEqual(next_attempt, "claimed")
 
+    def test_wallet_lease_releases_in_same_transaction_as_report_charge(self):
+        account_id = "telegram-atomic-lease-release"
+        wallet.initialize_wallet_storage()
+        with wallet._connect() as db:
+            db.execute(
+                "INSERT INTO wallets (account_id, paid_checks, gift_checks, updated_at) VALUES (?, 2, 0, 'now')",
+                (account_id,),
+            )
+
+        self.assertEqual(
+            claim_full_report_attempt(
+                account_id=account_id,
+                idempotency_key="first-purchase",
+                request_fingerprint="vehicle-a",
+            ),
+            "claimed",
+        )
+        consume_check(
+            account_id=account_id,
+            idempotency_key="first-purchase",
+            report_payload={"status": "full"},
+            request_fingerprint="vehicle-a",
+        )
+        next_attempt = claim_full_report_attempt(
+            account_id=account_id,
+            idempotency_key="second-purchase",
+            request_fingerprint="vehicle-b",
+        )
+
+        self.assertEqual(next_attempt, "claimed")
+
     def test_full_report_is_persisted_atomically_with_wallet_charge(self):
         account_id = "telegram-purchase-test"
         wallet.initialize_wallet_storage()
