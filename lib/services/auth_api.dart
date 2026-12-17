@@ -266,7 +266,7 @@ class AuthApi {
         await clearToken();
         await _storage.delete(key: _accountIdKey);
       }
-      // Pending report keys intentionally remain isolated under their account ID.
+      // Active full-report purchase keys are managed atomically by the backend.
     }
   }
 
