@@ -259,7 +259,7 @@ def fail_report_request(
         # failure unless this owner actually stored it.
         row = db.execute(
             """
-            SELECT status, response_json
+            SELECT status, response_json, error_status, error_detail
             FROM full_report_requests
             WHERE account_id = ? AND idempotency_key = ?
             """,
@@ -270,4 +270,11 @@ def fail_report_request(
         return {"status": "missing"}
     if row["status"] == "completed":
         return {"status": "completed", "response": json.loads(row["response_json"])}
+    if row["status"] == "failed":
+        return {
+            "status": "failed",
+            "error_status": row["error_status"],
+            "error_detail": row["error_detail"],
+            "persisted_by_other_owner": True,
+        }
     return {"status": row["status"]}
