@@ -95,6 +95,12 @@ class FullReportIdempotencyTests(unittest.TestCase):
     def _balance(self):
         return wallet.get_wallet_balance(account_id=ACCOUNT["account_id"])["total_checks"]
 
+    def test_report_request_hash_normalizes_case_and_blank_optional_values(self):
+        self.assertEqual(
+            report_request_hash(vin="y4k8844wxkb001247", plate="  "),
+            report_request_hash(vin="Y4K8844WXKB001247", plate=None),
+        )
+
     def test_prepare_key_is_shared_across_concurrent_tabs(self):
         request_hash = report_request_hash(vin=VIN, plate=None)
         with ThreadPoolExecutor(max_workers=8) as pool:
