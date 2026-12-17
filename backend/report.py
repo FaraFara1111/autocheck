@@ -112,12 +112,27 @@ def _completed_task_with_report_sections(payload: Any) -> bool:
         for alias in aliases
     }
 
+    metadata = {
+        "task", "msg", "startrequest", "completerequest",
+        "error", "requestparams", "status", "message",
+    }
+
     def has_valid_section(value: Any) -> bool:
         if isinstance(value, dict):
             for key, item in value.items():
-                if _key_token(key) in accepted:
-                    if not (isinstance(item, dict) and item.get("error") is True):
-                        return True
+                token = _key_token(key)
+                # Never interpret task/request metadata as report sections,
+                # even when nested metadata happens to contain a familiar key.
+                if token in metadata:
+                    continue
+                if token in accepted:
+                    # null is not a completed section. An explicit empty
+                    # result list remains valid and is normalized as not_found.
+                    if item is None or item == "":
+                        continue
+                    if isinstance(item, dict) and item.get("error") is True:
+                        continue
+                    return True
                 if has_valid_section(item):
                     return True
         elif isinstance(value, list):
