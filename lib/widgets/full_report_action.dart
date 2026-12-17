@@ -52,11 +52,20 @@ class _FullReportActionState extends State<FullReportAction> {
           ],
         ),
       );
-      await AuthApi.acknowledgeFullReport(
-        accountId: result['_autocheck_account_id']?.toString() ?? '',
-        vin: widget.vin.isEmpty ? null : widget.vin,
-        plate: widget.plate.isEmpty ? null : widget.plate,
-      );
+      try {
+        await AuthApi.acknowledgeFullReport(
+          storageKey: result['_autocheck_storage_key']?.toString() ?? '',
+        );
+      } catch (_) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Отчёт уже показан. Не удалось подтвердить получение; ключ сохранён для безопасного повтора.',
+            ),
+          ),
+        );
+      }
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
