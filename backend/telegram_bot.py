@@ -236,6 +236,11 @@ def _format_full(result: dict[str, Any]) -> str:
                 lines.append(f"\\n{key}: {json.dumps(value, ensure_ascii=False, default=str, indent=2)}")
     if report.get("generated_at"):
         lines.append(f"\\nДата формирования: {report['generated_at']}")
+    provider_raw = result.get("provider_raw")
+    if isinstance(provider_raw, dict):
+        lines.append("\\nДополнительные исходные данные поставщика:")
+        rendered_raw = json.dumps(provider_raw, ensure_ascii=False, default=str, indent=2)
+        lines.extend(f"  {line}" for line in rendered_raw.splitlines())
     return "\\n".join(lines)
 
 def _handle_message(message: dict[str, Any], update_id: int) -> None:
