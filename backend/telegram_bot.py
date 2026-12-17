@@ -371,6 +371,10 @@ def _handle_message(message: dict[str, Any], update_id: int) -> None:
                 idempotency_key_header=None,
             )
         except Exception as error:
+            # Temporary concurrency and quota responses must remain retryable;
+            # persisting them would hide a report that may still complete.
+            if getattr(error, "status_code", None) in {409, 429}:
+                raise
             detail = getattr(error, "detail", None) or "Не удалось получить полный отчёт."
             send_message(chat_id, f"Ошибка полного отчёта: {str(detail)[:500]}")
             return
@@ -398,6 +402,16 @@ def process_update(update: dict[str, Any]) -> None:
                 sender = message.get("from") or {}
                 user_id = sender.get("id")
                 account = get_telegram_account(telegram_user_id=user_id) if isinstance(user_id, int) else None
+                if command in {"/help", "/start", "/balance"}:
+                    # These commands are read-only or idempotent account setup;
+                    # they can safely be re-run if the process died before
+                    # persisting their reply.
+                    token = _CURRENT_UPDATE_ID.set(update_id)
+                    try:
+                        _handle_message(message, update_id)
+                    finally:
+                        _CURRENT_UPDATE_ID.reset(token)
+                    return
                 if command in {"/full", "/short", "/check"} and account is not None:
                     can_recover = False
                     if command == "/full":
