@@ -251,6 +251,58 @@ class FullReportIdempotencyTests(unittest.TestCase):
         self.assertEqual(outcome["response"], expected["response"])
         self.assertEqual(self._balance(), 2)
 
+    def test_prepare_without_balance_does_not_allocate_purchase_slot(self):
+        with wallet._connect() as db:
+            db.execute(
+                "UPDATE wallets SET paid_checks = 0, gift_checks = 0 WHERE account_id = ?",
+                (ACCOUNT["account_id"],),
+            )
+        request = Request({
+            "type": "http",
+            "method": "POST",
+            "path": "/check-car/full/prepare",
+            "headers": [],
+            "client": ("127.0.0.1", 12345),
+        })
+        with self.assertRaises(HTTPException) as raised:
+            main.prepare_full_report_key(
+                car=main.CarRequest(vin=VIN),
+                http_request=request,
+                account=ACCOUNT,
+            )
+        self.assertEqual(raised.exception.status_code, 402)
+        with wallet._connect() as db:
+            slots = db.execute(
+                "SELECT COUNT(*) AS count FROM full_report_purchase_slots WHERE account_id = ?",
+                (ACCOUNT["account_id"],),
+            ).fetchone()["count"]
+        self.assertEqual(slots, 0)
+
+    def test_prepare_reuses_existing_paid_purchase_slot_at_zero_balance(self):
+        request_hash = report_request_hash(vin=VIN, plate=None)
+        existing_key = prepare_report_idempotency_key(
+            account_id=ACCOUNT["account_id"],
+            request_hash=request_hash,
+        )
+        with wallet._connect() as db:
+            db.execute(
+                "UPDATE wallets SET paid_checks = 0, gift_checks = 0 WHERE account_id = ?",
+                (ACCOUNT["account_id"],),
+            )
+        request = Request({
+            "type": "http",
+            "method": "POST",
+            "path": "/check-car/full/prepare",
+            "headers": [],
+            "client": ("127.0.0.1", 12345),
+        })
+        response = main.prepare_full_report_key(
+            car=main.CarRequest(vin=VIN),
+            http_request=request,
+            account=ACCOUNT,
+        )
+        self.assertEqual(response["idempotency_key"], existing_key)
+
     def test_zero_balance_is_retryable_after_top_up_without_provider_call(self):
         with wallet._connect() as db:
             db.execute(
