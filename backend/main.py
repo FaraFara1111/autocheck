@@ -45,6 +45,7 @@ try:
         report_request_hash,
         prepare_report_idempotency_key,
         acknowledge_report_idempotency_key,
+        release_report_request,
     )
     from .providers import get_provider, get_provider_status
     from .providers.base import ProviderError, ProviderNotConfigured
@@ -93,6 +94,7 @@ except ImportError:
         report_request_hash,
         prepare_report_idempotency_key,
         acknowledge_report_idempotency_key,
+        release_report_request,
     )
     from providers import get_provider, get_provider_status
     from providers.base import ProviderError, ProviderNotConfigured
@@ -633,6 +635,12 @@ def check_car_full(
     )
     if request_state["status"] == "completed":
         return request_state["response"]
+    if request_state["status"] == "expired":
+        raise HTTPException(
+            status_code=410,
+            detail="Срок хранения отчёта истёк. Для новой проверки обратитесь в поддержку.",
+            headers={"X-AutoCheck-Idempotency-Terminal": "true"},
+        )
     if request_state["status"] == "failed":
         raise HTTPException(
             status_code=request_state["error_status"],
@@ -685,8 +693,17 @@ def check_car_full(
 
     balance = get_wallet_balance(account_id=account_id)
     if balance["total_checks"] < 1:
-        detail = "Недостаточно проверок на балансе для полного отчёта"
-        raise_terminal_failure(402, detail)
+        # No supplier call or debit has happened. Release only this processing
+        # claim so the same stable key can be retried after a top-up.
+        release_report_request(
+            account_id=account_id,
+            idempotency_key=request_key,
+            owner_token=owner_token,
+        )
+        raise HTTPException(
+            status_code=402,
+            detail="Недостаточно проверок на балансе для полного отчёта",
+        )
 
     try:
         provider = get_provider()
@@ -719,10 +736,11 @@ def check_car_full(
             "provider": provider_result.get("provider"),
             "provider_price_rub": provider_result.get("price"),
             "report": normalized_report,
-            "provider_raw": report_data,
-            "message": "Полный отчёт получен. Неопознанные поля сохранены в исходных данных поставщика.",
+            "message": "Полный отчёт получен.",
         }
-        json.dumps(response, ensure_ascii=False, allow_nan=False)
+        serialized_response = json.dumps(response, ensure_ascii=False, allow_nan=False)
+        if len(serialized_response.encode("utf-8")) > 2_000_000:
+            raise ValueError("Нормализованный отчёт превышает допустимый размер хранения")
     except Exception as error:
         detail = "Не удалось обработать полный отчёт; проверка не списана"
         raise_terminal_failure(502, detail)
