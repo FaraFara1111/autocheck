@@ -269,6 +269,71 @@ class FullReportIdempotencyTests(unittest.TestCase):
         self.assertEqual(outcome["response"], expected["response"])
         self.assertEqual(self._balance(), 2)
 
+    def test_prepare_reclaims_only_stale_unstarted_and_failed_records(self):
+        old_hash = report_request_hash(vin=VIN, plate=None)
+        abandoned_key = prepare_report_idempotency_key(
+            account_id=ACCOUNT["account_id"], request_hash=old_hash
+        )
+        failed = claim_report_request(
+            account_id=ACCOUNT["account_id"],
+            idempotency_key="old-failed-attempt",
+            request_hash="old-failed-hash",
+        )
+        fail_report_request(
+            account_id=ACCOUNT["account_id"],
+            idempotency_key="old-failed-attempt",
+            owner_token=failed["owner_token"],
+            error_status=502,
+            error_detail="temporary provider error",
+        )
+
+        completed_hash = report_request_hash(vin="1HGCM82633A004352", plate=None)
+        completed_key = prepare_report_idempotency_key(
+            account_id=ACCOUNT["account_id"], request_hash=completed_hash
+        )
+        completed_claim = claim_report_request(
+            account_id=ACCOUNT["account_id"],
+            idempotency_key=completed_key,
+            request_hash=completed_hash,
+        )
+        complete_report_request(
+            account_id=ACCOUNT["account_id"],
+            idempotency_key=completed_key,
+            owner_token=completed_claim["owner_token"],
+            response={"status": "full", "report": {"ok": True}},
+        )
+        with wallet._connect() as db:
+            db.execute(
+                "UPDATE full_report_purchase_slots SET updated_at = '2020-01-01T00:00:00+00:00' WHERE idempotency_key IN (?, ?)",
+                (abandoned_key, completed_key),
+            )
+            db.execute(
+                "UPDATE full_report_requests SET updated_at = '2020-01-01T00:00:00+00:00' WHERE idempotency_key = ?",
+                ("old-failed-attempt",),
+            )
+
+        prepare_report_idempotency_key(
+            account_id=ACCOUNT["account_id"],
+            request_hash=report_request_hash(vin="2C3KA53G76H123456", plate=None),
+        )
+        with wallet._connect() as db:
+            self.assertIsNone(db.execute(
+                "SELECT 1 FROM full_report_purchase_slots WHERE idempotency_key = ?",
+                (abandoned_key,),
+            ).fetchone())
+            self.assertIsNone(db.execute(
+                "SELECT 1 FROM full_report_requests WHERE idempotency_key = ?",
+                ("old-failed-attempt",),
+            ).fetchone())
+            self.assertIsNotNone(db.execute(
+                "SELECT 1 FROM full_report_purchase_slots WHERE idempotency_key = ?",
+                (completed_key,),
+            ).fetchone())
+            self.assertIsNotNone(db.execute(
+                "SELECT 1 FROM full_report_requests WHERE idempotency_key = ? AND status = 'completed'",
+                (completed_key,),
+            ).fetchone())
+
     def test_prepare_without_balance_does_not_allocate_purchase_slot(self):
         with wallet._connect() as db:
             db.execute(
