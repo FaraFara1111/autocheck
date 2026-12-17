@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import os
 import re
 import secrets
 import uuid
@@ -20,6 +21,17 @@ except ImportError:
 PASSWORD_ITERATIONS = 310_000
 SESSION_DAYS = 30
 EMAIL_PATTERN = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
+
+
+def is_admin_account(account: dict[str, Any]) -> bool:
+    """Authorize only the operator-configured immutable account ID."""
+    trusted_account_id = os.getenv("AUTOCHECK_ADMIN_ACCOUNT_ID", "").strip()
+    account_id = account.get("account_id")
+    return (
+        bool(trusted_account_id)
+        and isinstance(account_id, str)
+        and hmac.compare_digest(account_id, trusted_account_id)
+    )
 
 
 def initialize_auth_storage() -> None:
