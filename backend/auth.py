@@ -276,12 +276,14 @@ def mark_telegram_update_ignored(*, update_id: int) -> None:
             raise RuntimeError("Telegram update claim is missing")
 
 
-def _normalize_email(email: str) -> str:
-
+def _normalize_email(email: str, *, allow_reserved: bool = False) -> str:
     value = email.strip().lower()
     if len(value) > 254 or not EMAIL_PATTERN.fullmatch(value):
         raise ValueError("Укажите корректный адрес электронной почты")
-    if value.endswith("@users.autocheck.invalid") or value.endswith(f"@{TELEGRAM_EMAIL_DOMAIN}"):
+    if not allow_reserved and (
+        value.endswith("@users.autocheck.invalid")
+        or value.endswith(f"@{TELEGRAM_EMAIL_DOMAIN}")
+    ):
         raise ValueError("Этот адрес электронной почты зарезервирован системой")
     return value
 
@@ -337,7 +339,9 @@ def register_account(*, email: str, password: str) -> dict[str, Any]:
 
 
 def login_account(*, email: str, password: str) -> dict[str, Any]:
-    normalized_email = _normalize_email(email)
+    # Preserve access for any legitimate account created before these internal
+    # address namespaces were reserved for new registrations.
+    normalized_email = _normalize_email(email, allow_reserved=True)
     initialize_auth_storage()
 
     with _connect() as db:
