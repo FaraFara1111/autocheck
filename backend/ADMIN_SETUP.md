@@ -10,7 +10,7 @@ AUTOCHECK_ADMIN_ACCOUNT_ID=the-owner-account-id
 
 `AUTOCHECK_ADMIN_EMAIL` may remain set as an informational contact value, but it does not grant administrator access. The API compares the authenticated session's `account_id` with `AUTOCHECK_ADMIN_ACCOUNT_ID`; matching an email address is not sufficient.
 
-To obtain the owner account ID, sign in with the owner's account and read the `account_id` field from `GET /auth/me`. Set that exact value in Dada Cloud secrets/environment and restart the backend.
+To obtain the owner account ID, sign in with the owner's account and copy the `ID аккаунта` value from the Account screen (the same value is returned by `GET /auth/me`). Set that exact value in Dada Cloud secrets/environment and restart the backend.
 
 If `AUTOCHECK_ADMIN_ACCOUNT_ID` is missing, every account remains a regular user and all `/admin` routes return HTTP 403. Do not accept an admin flag or role from the mobile app.
 
