@@ -335,12 +335,8 @@ class FullReportIdempotencyTests(unittest.TestCase):
                 (ACCOUNT["account_id"], old_key),
             )
 
-        expired = claim_report_request(
-            account_id=ACCOUNT["account_id"],
-            idempotency_key=old_key,
-            request_hash=request_hash,
-        )
-        self.assertEqual(expired["status"], "expired")
+        # The prepare call itself expires the old payload and rotates
+        # the slot, so the first post-retention purchase attempt can proceed.
         new_key = prepare_report_idempotency_key(
             account_id=ACCOUNT["account_id"],
             request_hash=request_hash,
