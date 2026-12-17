@@ -63,6 +63,18 @@ class AuthApi {
     await _storage.delete(key: _sessionKey);
   }
 
+  static Future<void> _clearSessionIfTokenMatches(String token) async {
+    final session = await _readStoredSession();
+    if (session != null) {
+      if (session['access_token']?.toString() == token) {
+        await clearToken();
+      }
+      return;
+    }
+    final currentToken = await _storage.read(key: _tokenKey);
+    if (currentToken == token) await clearToken();
+  }
+
   static Future<void> _writeAccountIdForToken(
       String token, String accountId) async {
     final session = await _readStoredSession();
@@ -241,7 +253,7 @@ class AuthApi {
       );
     } on AuthException catch (error) {
       if (error.statusCode == 401) {
-        await clearToken();
+        await _clearSessionIfTokenMatches(token);
       }
       rethrow;
     }
