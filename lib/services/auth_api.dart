@@ -62,7 +62,7 @@ class AuthApi {
       session['account_id'] = accountId;
       await _storage.write(key: _sessionKey, value: jsonEncode(session));
     } else {
-      await _writeAccountId(accountId);
+      await _storage.write(key: _accountIdKey, value: accountId);
     }
   }
 
@@ -107,7 +107,7 @@ class AuthApi {
       if (accountId == null || accountId.isEmpty) {
         throw const AuthException('Не удалось определить аккаунт для безопасного повтора покупки');
       }
-      await _storage.write(key: _accountIdKey, value: accountId);
+      await _writeAccountId(accountId);
     }
     final keyStorageName = _fullReportKeyStorageName(accountId, vin, plate);
     final existingRequest = _fullReportRequests[keyStorageName];
