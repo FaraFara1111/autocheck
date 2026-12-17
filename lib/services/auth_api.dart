@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
@@ -9,6 +10,9 @@ import 'autocheck_api.dart';
 class AuthApi {
   static const FlutterSecureStorage _storage = FlutterSecureStorage();
   static const String _tokenKey = 'autocheck_access_token';
+  static const String _accountIdKey = 'autocheck_account_id';
+  static final Map<String, Future<String>> _pendingKeyLoads = {};
+  static final Map<String, Future<Map<String, dynamic>>> _fullReportRequests = {};
 
   static Future<String?> readToken() => _storage.read(key: _tokenKey);
 
@@ -51,11 +55,116 @@ class AuthApi {
     if (token == null || token.isEmpty) {
       throw const AuthException('Войдите в аккаунт');
     }
-    return _send(
-      'POST',
-      '/check-car/full',
+    var accountId = await _storage.read(key: _accountIdKey);
+    if (accountId == null || accountId.isEmpty) {
+      final profile = await me();
+      accountId = profile['account_id']?.toString();
+      if (accountId == null || accountId.isEmpty) {
+        throw const AuthException('Не удалось определить аккаунт для безопасного повтора покупки');
+      }
+      if (await readToken() != token) {
+        throw const AuthException('Сессия изменилась. Повторите запрос после входа в аккаунт');
+      }
+      await _storage.write(key: _accountIdKey, value: accountId);
+    }
+    final keyStorageName = _fullReportKeyStorageName(accountId, vin, plate);
+    final existingRequest = _fullReportRequests[keyStorageName];
+    if (existingRequest != null) return existingRequest;
+
+    final request = _performFullReport(
       token: token,
-      body: {'vin': vin, 'plate': plate},
+      storageKey: keyStorageName,
+      accountId: accountId,
+      vin: vin,
+      plate: plate,
+    );
+    _fullReportRequests[keyStorageName] = request;
+    try {
+      return await request;
+    } finally {
+      if (identical(_fullReportRequests[keyStorageName], request)) {
+        _fullReportRequests.remove(keyStorageName);
+      }
+    }
+  }
+
+  static Future<Map<String, dynamic>> _performFullReport({
+    required String token,
+    required String storageKey,
+    required String accountId,
+    String? vin,
+    String? plate,
+  }) async {
+    final idempotencyKey = await _pendingFullReportKey(storageKey);
+    try {
+      // Keep the key after success until the UI confirms that it displayed
+      // the purchased report. A lost screen must be able to replay the same
+      // server-side purchase instead of creating a second charge.
+      final result = await _send(
+        'POST',
+        '/check-car/full',
+        token: token,
+        body: {'vin': vin, 'plate': plate},
+        extraHeaders: {'Idempotency-Key': idempotencyKey},
+      );
+      if (await readToken() != token) {
+        throw const AuthException('Сессия изменилась. Отчёт сохранён; войдите в прежний аккаунт, чтобы получить его');
+      }
+      return <String, dynamic>{
+        ...result,
+        '_autocheck_account_id': accountId,
+      };
+    } on AuthException catch (error) {
+      // A gateway 502 or an unconfirmed response may arrive after the backend
+      // committed the charge. Preserve the key for all ambiguous outcomes.
+      if (error.terminalFailure) {
+        await _storage.delete(key: storageKey);
+      }
+      rethrow;
+    }
+  }
+
+  static String _fullReportKeyStorageName(
+      String accountId, String? vin, String? plate) {
+    final vehicle = '${vin?.trim().toUpperCase() ?? ''}|'
+        '${plate?.replaceAll(' ', '').replaceAll('-', '').toUpperCase() ?? ''}';
+    final encodedAccount = base64Url.encode(utf8.encode(accountId));
+    return 'autocheck_full_report_${encodedAccount}_${base64Url.encode(utf8.encode(vehicle))}';
+  }
+
+  static Future<String> _pendingFullReportKey(String storageKey) {
+    final existingLoad = _pendingKeyLoads[storageKey];
+    if (existingLoad != null) return existingLoad;
+    final load = _createOrReadPendingFullReportKey(storageKey);
+    _pendingKeyLoads[storageKey] = load;
+    return load.whenComplete(() {
+      _pendingKeyLoads.remove(storageKey);
+    });
+  }
+
+  static Future<String> _createOrReadPendingFullReportKey(String storageKey) async {
+    final existing = await _storage.read(key: storageKey);
+    if (existing != null && existing.isNotEmpty) return existing;
+
+    final random = Random.secure();
+    final bytes = List<int>.generate(16, (_) => random.nextInt(256));
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    final hex = bytes.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join();
+    final key = '${hex.substring(0, 8)}-${hex.substring(8, 12)}-'
+        '${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
+    await _storage.write(key: storageKey, value: key);
+    return key;
+  }
+
+  static Future<void> acknowledgeFullReport({
+    required String accountId,
+    String? vin,
+    String? plate,
+  }) async {
+    if (accountId.isEmpty) return;
+    await _storage.delete(
+      key: _fullReportKeyStorageName(accountId, vin, plate),
     );
   }
 
@@ -72,8 +181,9 @@ class AuthApi {
         token: token,
       );
     } on AuthException catch (error) {
-      if (error.statusCode == 401) {
+      if (error.statusCode == 401 && await readToken() == token) {
         await clearToken();
+        await _storage.delete(key: _accountIdKey);
       }
       rethrow;
     }
@@ -153,7 +263,12 @@ class AuthApi {
     try {
       await _send('POST', '/auth/logout', token: token);
     } finally {
-      await clearToken();
+      // A late logout response must not clear a newer account's session.
+      if (await readToken() == token) {
+        await clearToken();
+        await _storage.delete(key: _accountIdKey);
+      }
+      // Pending report keys intentionally remain isolated under their account ID.
     }
   }
 
@@ -163,6 +278,12 @@ class AuthApi {
       throw AuthException('Сервер не выдал токен авторизации');
     }
     await saveToken(token);
+    final accountId = data['account_id']?.toString();
+    if (accountId != null && accountId.isNotEmpty) {
+      await _storage.write(key: _accountIdKey, value: accountId);
+    } else {
+      await _storage.delete(key: _accountIdKey);
+    }
   }
 
   static Future<Map<String, dynamic>> _send(
@@ -170,6 +291,7 @@ class AuthApi {
     String path, {
     Map<String, dynamic>? body,
     String? token,
+    Map<String, String>? extraHeaders,
   }) async {
     final uri = Uri.parse('${AutoCheckApi.baseUrl}$path');
     try {
@@ -177,6 +299,7 @@ class AuthApi {
       final headers = <String, String>{
         'Content-Type': 'application/json',
         if (token != null) 'Authorization': 'Bearer $token',
+        ...?extraHeaders,
       };
 
       if (method == 'GET') {
@@ -194,8 +317,11 @@ class AuthApi {
       try {
         decoded = jsonDecode(response.body);
       } on FormatException {
-        throw AuthException('Сервер вернул некорректный ответ',
-            statusCode: response.statusCode);
+        throw AuthException(
+          'Сервер вернул некорректный ответ',
+          statusCode: response.statusCode,
+          terminalFailure: response.headers['x-autocheck-idempotency-terminal'] == 'true',
+        );
       }
 
       if (response.statusCode >= 200 && response.statusCode < 300) {
@@ -207,6 +333,7 @@ class AuthApi {
       throw AuthException(
         detail?.toString() ?? 'Ошибка сервера: ${response.statusCode}',
         statusCode: response.statusCode,
+        terminalFailure: response.headers['x-autocheck-idempotency-terminal'] == 'true',
       );
     } on TimeoutException {
       throw AuthException(path == '/check-car/full'
@@ -223,8 +350,13 @@ class AuthApi {
 class AuthException implements Exception {
   final String message;
   final int? statusCode;
+  final bool terminalFailure;
 
-  const AuthException(this.message, {this.statusCode});
+  const AuthException(
+    this.message, {
+    this.statusCode,
+    this.terminalFailure = false,
+  });
 
   @override
   String toString() => message;
