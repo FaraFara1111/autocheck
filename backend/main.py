@@ -37,7 +37,7 @@ try:
     from .report import build_empty_report, normalize_apipoint_report
     from .providers import get_provider, get_provider_status
     from .providers.base import ProviderError, ProviderNotConfigured
-    from .wallet_charges import claim_full_report_attempt, consume_check, get_charged_report
+    from .wallet_charges import claim_full_report_attempt, complete_full_report_attempt, consume_check, get_charged_report
     from .vin_decoder import decode_vin_with_nhtsa
     from .auth import (
         is_admin_account,
@@ -73,7 +73,7 @@ except ImportError:
     from report import build_empty_report, normalize_apipoint_report
     from providers import get_provider, get_provider_status
     from providers.base import ProviderError, ProviderNotConfigured
-    from wallet_charges import claim_full_report_attempt, consume_check, get_charged_report
+    from wallet_charges import claim_full_report_attempt, complete_full_report_attempt, consume_check, get_charged_report
     from vin_decoder import decode_vin_with_nhtsa
     from auth import (
         is_admin_account,
@@ -690,7 +690,7 @@ def check_car_full(
     if attempt_state == "in_progress":
         raise HTTPException(
             status_code=409,
-            detail="Полный отчёт с этим ключом уже запрашивается; повторите позже с тем же ключом",
+            detail="Для этого аккаунта уже выполняется полный отчёт; повторите позже с тем же ключом",
             headers={"Retry-After": "2"},
         )
     if attempt_state == "uncertain":
@@ -753,6 +753,10 @@ def check_car_full(
         )
     except ValueError as error:
         raise HTTPException(status_code=402, detail=str(error)) from error
+    complete_full_report_attempt(
+        account_id=account["account_id"],
+        idempotency_key=charge_key,
+    )
     if charge.get("idempotency_conflict"):
         raise HTTPException(
             status_code=409,
