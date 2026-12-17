@@ -40,8 +40,9 @@ Webhook delivery uses the persistent update ledger; keep the configured database
 ## Full-report retention
 
 The backend keeps the complete provider response with the wallet charge for
-safe retry/recovery. Raw full-report payloads are cleared after 30 days by
-default; the wallet charge ledger remains for accounting. Set
+safe retry/recovery. On the next wallet/report operation after 30 days, raw
+full-report payloads are cleared by default; the wallet charge ledger remains
+for accounting. Set
 `AUTOCHECK_FULL_REPORT_RETENTION_DAYS` to a value from 1 to 3650 to change
 the retention window. After expiry, the same purchase remains marked as
 charged, but its report cannot be replayed and requires support/reconciliation.
