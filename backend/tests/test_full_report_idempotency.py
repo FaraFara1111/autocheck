@@ -254,6 +254,47 @@ class FullReportIdempotencyTests(unittest.TestCase):
         self.assertEqual(row["owner_token"], replacement["owner_token"])
         self.assertEqual(self._balance(), 3)
 
+    def test_stale_owner_replays_another_workers_persisted_failure(self):
+        first = claim_report_request(
+            account_id=ACCOUNT["account_id"],
+            idempotency_key="stale-failure-after-transfer",
+            request_hash="request-hash",
+        )
+        with wallet._connect() as db:
+            db.execute(
+                """
+                UPDATE full_report_requests
+                SET lease_expires_at = '2020-01-01T00:00:00+00:00'
+                WHERE account_id = ? AND idempotency_key = ?
+                """,
+                (ACCOUNT["account_id"], "stale-failure-after-transfer"),
+            )
+        replacement = claim_report_request(
+            account_id=ACCOUNT["account_id"],
+            idempotency_key="stale-failure-after-transfer",
+            request_hash="request-hash",
+        )
+        stored = fail_report_request(
+            account_id=ACCOUNT["account_id"],
+            idempotency_key="stale-failure-after-transfer",
+            owner_token=replacement["owner_token"],
+            error_status=402,
+            error_detail="stored insufficient balance",
+        )
+        stale = fail_report_request(
+            account_id=ACCOUNT["account_id"],
+            idempotency_key="stale-failure-after-transfer",
+            owner_token=first["owner_token"],
+            error_status=502,
+            error_detail="stale provider failure",
+        )
+        self.assertEqual(stored["status"], "failed")
+        self.assertEqual(stale["status"], "failed")
+        self.assertTrue(stale["persisted_by_other_owner"])
+        self.assertEqual(stale["error_status"], 402)
+        self.assertEqual(stale["error_detail"], "stored insufficient balance")
+        self.assertEqual(self._balance(), 3)
+
     def test_different_keys_create_distinct_purchases(self):
         with patch.object(main, "get_provider", return_value=self.provider):
             first = self._request("purchase-a")
