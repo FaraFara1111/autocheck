@@ -52,6 +52,10 @@ class _FullReportActionState extends State<FullReportAction> {
           ],
         ),
       );
+      await AuthApi.acknowledgeFullReport(
+        vin: widget.vin.isEmpty ? null : widget.vin,
+        plate: widget.plate.isEmpty ? null : widget.plate,
+      );
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
