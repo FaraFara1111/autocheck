@@ -55,18 +55,18 @@ class AuthApi {
     if (token == null || token.isEmpty) {
       throw const AuthException('Войдите в аккаунт');
     }
-    var accountId = await _storage.read(key: _accountIdKey);
+    // Resolve the owner from the authenticated token on every purchase.
+    // A cached account id can be stale if a previous login was interrupted
+    // between writing the token and writing its matching account id.
+    final profile = await me();
+    final accountId = profile['account_id']?.toString();
     if (accountId == null || accountId.isEmpty) {
-      final profile = await me();
-      accountId = profile['account_id']?.toString();
-      if (accountId == null || accountId.isEmpty) {
-        throw const AuthException('Не удалось определить аккаунт для безопасного повтора покупки');
-      }
-      if (await readToken() != token) {
-        throw const AuthException('Сессия изменилась. Повторите запрос после входа в аккаунт');
-      }
-      await _storage.write(key: _accountIdKey, value: accountId);
+      throw const AuthException('Не удалось определить аккаунт для безопасного повтора покупки');
     }
+    if (await readToken() != token) {
+      throw const AuthException('Сессия изменилась. Повторите запрос после входа в аккаунт');
+    }
+    await _storage.write(key: _accountIdKey, value: accountId);
     final keyStorageName = _fullReportKeyStorageName(accountId, vin, plate);
     final existingRequest = _fullReportRequests[keyStorageName];
     if (existingRequest != null) return existingRequest;
@@ -113,6 +113,7 @@ class AuthApi {
       return <String, dynamic>{
         ...result,
         '_autocheck_account_id': accountId,
+        '_autocheck_storage_key': storageKey,
       };
     } on AuthException catch (error) {
       // A gateway 502 or an unconfirmed response may arrive after the backend
@@ -158,14 +159,10 @@ class AuthApi {
   }
 
   static Future<void> acknowledgeFullReport({
-    required String accountId,
-    String? vin,
-    String? plate,
+    required String storageKey,
   }) async {
-    if (accountId.isEmpty) return;
-    await _storage.delete(
-      key: _fullReportKeyStorageName(accountId, vin, plate),
-    );
+    if (storageKey.isEmpty) return;
+    await _storage.delete(key: storageKey);
   }
 
   static Future<Map<String, dynamic>> me() async {
