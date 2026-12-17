@@ -66,6 +66,10 @@ def report_request_hash(*, vin: str | None, plate: str | None) -> str:
     # and treat an empty optional plate/VIN exactly like a missing value.
     normalized_vin = vin.strip().upper() if isinstance(vin, str) and vin.strip() else None
     normalized_plate = re.sub(r"[\s-]", "", plate.strip().upper()) if isinstance(plate, str) and plate.strip() else None
+    # ApiPoint prioritizes VIN and ignores plate when VIN is present; these
+    # equivalent inputs must resolve to one purchase slot.
+    if normalized_vin:
+        normalized_plate = None
     payload = json.dumps(
         {"vin": normalized_vin, "plate": normalized_plate},
         ensure_ascii=False,
