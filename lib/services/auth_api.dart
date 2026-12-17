@@ -49,9 +49,21 @@ class AuthApi {
       _storage.write(key: _tokenKey, value: token);
 
   static Future<void> clearToken() async {
-    await _storage.delete(key: _sessionKey);
+    // Remove legacy fallback keys before the canonical session so an
+    // interrupted clear cannot resurrect a stale legacy account.
     await _storage.delete(key: _tokenKey);
     await _storage.delete(key: _accountIdKey);
+    await _storage.delete(key: _sessionKey);
+  }
+
+  static Future<void> _writeAccountId(String accountId) async {
+    final session = await _readStoredSession();
+    if (session != null) {
+      session['account_id'] = accountId;
+      await _storage.write(key: _sessionKey, value: jsonEncode(session));
+    } else {
+      await _writeAccountId(accountId);
+    }
   }
 
   static Future<Map<String, dynamic>> register({
