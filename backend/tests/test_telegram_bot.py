@@ -507,6 +507,40 @@ class TelegramAccountTests(unittest.TestCase):
 
 
 class TelegramWebhookTests(unittest.IsolatedAsyncioTestCase):
+    async def test_webhook_stops_processing_when_bot_token_is_removed(self):
+        from fastapi import HTTPException
+        from starlette.requests import Request
+
+        secret = "s" * 32
+
+        async def receive():
+            return {"type": "http.request", "body": b"{}", "more_body": False}
+
+        scope = {
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "method": "POST",
+            "scheme": "https",
+            "path": "/telegram/webhook",
+            "raw_path": b"/telegram/webhook",
+            "query_string": b"",
+            "headers": [],
+            "client": ("127.0.0.1", 12345),
+            "server": ("localhost", 443),
+        }
+        request = Request(scope, receive)
+
+        with patch.dict("os.environ", {
+            "TELEGRAM_WEBHOOK_SECRET": secret,
+            "TELEGRAM_BOT_TOKEN": "",
+            "AUTOCHECK_TELEGRAM_ENABLED": "true",
+        }):
+            with self.assertRaises(HTTPException) as error:
+                await main.telegram_webhook(request, secret)
+
+        self.assertEqual(error.exception.status_code, 503)
+
     async def test_webhook_rejects_oversized_chunked_body(self):
         from fastapi import HTTPException
         from starlette.requests import Request
@@ -542,7 +576,10 @@ class TelegramWebhookTests(unittest.IsolatedAsyncioTestCase):
         }
         request = Request(scope, receive)
 
-        with patch.dict("os.environ", {"TELEGRAM_WEBHOOK_SECRET": secret}):
+        with patch.dict("os.environ", {
+            "TELEGRAM_WEBHOOK_SECRET": secret,
+            "TELEGRAM_BOT_TOKEN": "test-token",
+        }):
             with self.assertRaises(HTTPException) as error:
                 await main.telegram_webhook(request, secret)
 
