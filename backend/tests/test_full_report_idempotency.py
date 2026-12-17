@@ -107,6 +107,30 @@ class FullReportIdempotencyTests(unittest.TestCase):
             ))
         self.assertEqual(len(set(keys)), 1)
 
+    def test_acknowledgement_cannot_release_an_in_progress_purchase(self):
+        request_hash = report_request_hash(vin=VIN, plate=None)
+        key = prepare_report_idempotency_key(
+            account_id=ACCOUNT["account_id"],
+            request_hash=request_hash,
+        )
+        claim = claim_report_request(
+            account_id=ACCOUNT["account_id"],
+            idempotency_key=key,
+            request_hash=request_hash,
+        )
+        self.assertFalse(acknowledge_report_idempotency_key(
+            account_id=ACCOUNT["account_id"],
+            request_hash=request_hash,
+            idempotency_key=key,
+        ))
+        self.assertEqual(
+            prepare_report_idempotency_key(
+                account_id=ACCOUNT["account_id"],
+                request_hash=request_hash,
+            ),
+            key,
+        )
+
     def test_stale_acknowledgement_cannot_delete_new_purchase_key(self):
         request_hash = report_request_hash(vin=VIN, plate=None)
         first_key = prepare_report_idempotency_key(
