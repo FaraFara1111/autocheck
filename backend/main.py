@@ -620,6 +620,13 @@ def check_car_full(
     # Require a stable key for every full-report purchase. Accepting legacy
     # keyless requests would bypass duplicate-charge protection on retries.
     enforce_rate_limit(http_request, action="full_report", limit=3, window_seconds=300)
+    if idempotency_key is None or not idempotency_key.strip():
+        # Older APKs do not prepare a durable purchase key. Do not silently
+        # accept a keyless purchase: a lost response could otherwise charge twice.
+        raise HTTPException(
+            status_code=426,
+            detail="Обновите AutoCheck до последней версии для безопасной оплаты полного отчёта",
+        )
     try:
         request_key = validate_idempotency_key(idempotency_key)
     except ValueError as error:
