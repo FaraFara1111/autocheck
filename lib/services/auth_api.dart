@@ -142,7 +142,7 @@ class AuthApi {
   static String _fullReportRequestIdentity(
       String accountId, String? vin, String? plate) {
     final normalizedVin = vin?.trim().toUpperCase() ?? '';
-    final normalizedPlate = plate?.toUpperCase().replaceAll(RegExp(r'[\\s-]'), '') ?? '';
+    final normalizedPlate = plate?.toUpperCase().replaceAll(RegExp(r'[\s-]'), '') ?? '';
     return '$accountId|$normalizedVin|$normalizedPlate';
   }
 
