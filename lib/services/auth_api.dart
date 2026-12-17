@@ -10,6 +10,9 @@ import 'autocheck_api.dart';
 class AuthApi {
   static const FlutterSecureStorage _storage = FlutterSecureStorage();
   static const String _tokenKey = 'autocheck_access_token';
+  static const String _accountIdKey = 'autocheck_account_id';
+  static final Map<String, Future<String>> _pendingKeyLoads = {};
+  static final Map<String, Future<Map<String, dynamic>>> _fullReportRequests = {};
 
   static Future<String?> readToken() => _storage.read(key: _tokenKey);
 
@@ -52,33 +55,80 @@ class AuthApi {
     if (token == null || token.isEmpty) {
       throw const AuthException('Войдите в аккаунт');
     }
-    final keyStorageName = _fullReportKeyStorageName(vin, plate);
-    final idempotencyKey = await _pendingFullReportKey(keyStorageName);
+    var accountId = await _storage.read(key: _accountIdKey);
+    if (accountId == null || accountId.isEmpty) {
+      final profile = await me();
+      accountId = profile['account_id']?.toString();
+      if (accountId == null || accountId.isEmpty) {
+        throw const AuthException('Не удалось определить аккаунт для безопасного повтора покупки');
+      }
+      await _storage.write(key: _accountIdKey, value: accountId);
+    }
+    final keyStorageName = _fullReportKeyStorageName(accountId, vin, plate);
+    final existingRequest = _fullReportRequests[keyStorageName];
+    if (existingRequest != null) return existingRequest;
+
+    final request = _performFullReport(
+      token: token,
+      storageKey: keyStorageName,
+      vin: vin,
+      plate: plate,
+    );
+    _fullReportRequests[keyStorageName] = request;
     try {
-      final result = await _send(
+      return await request;
+    } finally {
+      if (identical(_fullReportRequests[keyStorageName], request)) {
+        _fullReportRequests.remove(keyStorageName);
+      }
+    }
+  }
+
+  static Future<Map<String, dynamic>> _performFullReport({
+    required String token,
+    required String storageKey,
+    String? vin,
+    String? plate,
+  }) async {
+    final idempotencyKey = await _pendingFullReportKey(storageKey);
+    try {
+      // Keep the key after success until the UI confirms that it displayed
+      // the purchased report. A lost screen must be able to replay the same
+      // server-side purchase instead of creating a second charge.
+      return await _send(
         'POST',
         '/check-car/full',
         token: token,
         body: {'vin': vin, 'plate': plate},
         extraHeaders: {'Idempotency-Key': idempotencyKey},
       );
-      await _storage.delete(key: keyStorageName);
-      return result;
     } on AuthException catch (error) {
-      if (const {400, 402, 422, 502}.contains(error.statusCode)) {
-        await _storage.delete(key: keyStorageName);
+      // A gateway 502 or an unconfirmed response may arrive after the backend
+      // committed the charge. Preserve the key for all ambiguous outcomes.
+      if (const {400, 402, 422}.contains(error.statusCode)) {
+        await _storage.delete(key: storageKey);
       }
       rethrow;
     }
   }
 
-  static String _fullReportKeyStorageName(String? vin, String? plate) {
+  static String _fullReportKeyStorageName(
+      String accountId, String? vin, String? plate) {
     final vehicle = '${vin?.trim().toUpperCase() ?? ''}|'
         '${plate?.replaceAll(' ', '').replaceAll('-', '').toUpperCase() ?? ''}';
-    return 'autocheck_full_report_${base64Url.encode(utf8.encode(vehicle))}';
+    final encodedAccount = base64Url.encode(utf8.encode(accountId));
+    return 'autocheck_full_report_${encodedAccount}_${base64Url.encode(utf8.encode(vehicle))}';
   }
 
-  static Future<String> _pendingFullReportKey(String storageKey) async {
+  static Future<String> _pendingFullReportKey(String storageKey) {
+    final existingLoad = _pendingKeyLoads[storageKey];
+    if (existingLoad != null) return existingLoad;
+    final load = _createOrReadPendingFullReportKey(storageKey);
+    _pendingKeyLoads[storageKey] = load;
+    return load.whenComplete(() => _pendingKeyLoads.remove(storageKey));
+  }
+
+  static Future<String> _createOrReadPendingFullReportKey(String storageKey) async {
     final existing = await _storage.read(key: storageKey);
     if (existing != null && existing.isNotEmpty) return existing;
 
@@ -91,6 +141,17 @@ class AuthApi {
         '${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
     await _storage.write(key: storageKey, value: key);
     return key;
+  }
+
+  static Future<void> acknowledgeFullReport({
+    String? vin,
+    String? plate,
+  }) async {
+    final accountId = await _storage.read(key: _accountIdKey);
+    if (accountId == null || accountId.isEmpty) return;
+    await _storage.delete(
+      key: _fullReportKeyStorageName(accountId, vin, plate),
+    );
   }
 
   static Future<Map<String, dynamic>> me() async {
@@ -188,7 +249,8 @@ class AuthApi {
       await _send('POST', '/auth/logout', token: token);
     } finally {
       await clearToken();
-    }
+      await _storage.delete(key: _accountIdKey);
+      // Pending report keys intentionally remain isolated under their account ID.
   }
 
   static Future<void> _saveSession(Map<String, dynamic> data) async {
@@ -197,6 +259,12 @@ class AuthApi {
       throw AuthException('Сервер не выдал токен авторизации');
     }
     await saveToken(token);
+    final accountId = data['account_id']?.toString();
+    if (accountId != null && accountId.isNotEmpty) {
+      await _storage.write(key: _accountIdKey, value: accountId);
+    } else {
+      await _storage.delete(key: _accountIdKey);
+    }
   }
 
   static Future<Map<String, dynamic>> _send(
