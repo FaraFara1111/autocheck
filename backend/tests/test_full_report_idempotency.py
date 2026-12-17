@@ -107,6 +107,12 @@ class FullReportIdempotencyTests(unittest.TestCase):
             report_request_hash(vin=None, plate="А123ВС77"),
         )
 
+    def test_report_request_hash_ignores_plate_when_vin_is_present(self):
+        self.assertEqual(
+            report_request_hash(vin=VIN, plate=None),
+            report_request_hash(vin=VIN.lower(), plate="А123ВС77"),
+        )
+
     def test_prepare_key_is_shared_across_concurrent_tabs(self):
         request_hash = report_request_hash(vin=VIN, plate=None)
         with ThreadPoolExecutor(max_workers=8) as pool:
