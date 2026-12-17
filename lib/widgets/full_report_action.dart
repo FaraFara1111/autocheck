@@ -52,6 +52,23 @@ class _FullReportActionState extends State<FullReportAction> {
           ],
         ),
       );
+      try {
+        await AuthApi.acknowledgeFullReport(
+          idempotencyKey: result['_autocheck_idempotency_key']?.toString() ?? '',
+          vin: result['_autocheck_vin']?.toString(),
+          plate: result['_autocheck_plate']?.toString(),
+          token: result['_autocheck_session_token']?.toString() ?? '',
+        );
+      } catch (_) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Отчёт уже показан. Не удалось подтвердить получение; ключ сохранён для безопасного повтора.',
+            ),
+          ),
+        );
+      }
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(

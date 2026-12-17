@@ -95,6 +95,80 @@ def _meaningful(value: Any) -> bool:
     return True
 
 
+def _completed_task_with_report_sections(payload: Any) -> bool:
+    """Recognize completed ApiPoint tasks whose report sections legitimately contain no rows."""
+    if not isinstance(payload, dict):
+        return False
+    task = payload.get("Task") or payload.get("task")
+    if not isinstance(task, dict):
+        return False
+    status = str(task.get("Status", task.get("status", ""))).strip().casefold()
+    if status not in {"1", "completed", "complete", "success", "succeeded"}:
+        return False
+
+    accepted = {
+        _key_token(alias)
+        for aliases in APIPOINT_SECTION_KEYS.values()
+        for alias in aliases
+    }
+
+    metadata = {
+        "task", "msg", "startrequest", "completerequest",
+        "error", "requestparams", "status", "message",
+    }
+
+    def has_valid_section(value: Any) -> bool:
+        if isinstance(value, dict):
+            for key, item in value.items():
+                token = _key_token(key)
+                # Never interpret task/request metadata as report sections,
+                # even when nested metadata happens to contain a familiar key.
+                if token in metadata:
+                    continue
+                if token in accepted:
+                    # null is not a completed section. An explicit empty
+                    # result list remains valid and is normalized as not_found.
+                    if item is None or item == "":
+                        continue
+                    if isinstance(item, dict) and item.get("error") is True:
+                        continue
+                    return True
+                if has_valid_section(item):
+                    return True
+        elif isinstance(value, list):
+            return any(has_valid_section(item) for item in value)
+        return False
+
+    return has_valid_section(payload)
+
+
+def has_meaningful_report_data(payload: Any) -> bool:
+    """Return whether a provider payload contains report data, not only task metadata/errors."""
+    metadata_keys = {
+        "task",
+        "msg",
+        "startrequest",
+        "completerequest",
+        "error",
+        "requestparams",
+        "status",
+        "message",
+    }
+    if isinstance(payload, dict):
+        if payload.get("error") is True or payload.get("Error") is True:
+            return False
+        if _completed_task_with_report_sections(payload):
+            return True
+        return any(
+            has_meaningful_report_data(value)
+            for key, value in payload.items()
+            if _key_token(key) not in metadata_keys
+        )
+    if isinstance(payload, list):
+        return any(has_meaningful_report_data(value) for value in payload)
+    return payload not in (None, "")
+
+
 def _find_named_value(payload: Any, accepted: tuple[str, ...]) -> Any:
     accepted_tokens = {_key_token(item) for item in accepted}
     if isinstance(payload, dict):
@@ -184,5 +258,8 @@ def normalize_apipoint_report(
     return {
         "vehicle": vehicle,
         "sections": sections,
+        # Keep the exact supplier payload: the published schema does not cover
+        # every full-report section, so normalization must never silently drop it.
+        "provider_raw": payload,
         "generated_at": datetime.now(timezone.utc).isoformat(),
     }

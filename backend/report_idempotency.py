@@ -1,0 +1,571 @@
+"""Persistent idempotency state for full-report purchases."""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import uuid
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+try:
+    from .wallet import _connect, initialize_wallet_storage
+    from .wallet_charges import _consume_check_in_transaction, _create_charge_storage, _settle_check_reservation_in_transaction, _release_check_reservation_in_transaction
+except ImportError:
+    from wallet import _connect, initialize_wallet_storage
+    from wallet_charges import _consume_check_in_transaction, _create_charge_storage, _settle_check_reservation_in_transaction, _release_check_reservation_in_transaction
+
+IDEMPOTENCY_KEY_PATTERN = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
+PROCESSING_LEASE = timedelta(minutes=15)
+MAX_ACCOUNT_PURCHASE_RECORDS = 5_000
+MAX_GLOBAL_PURCHASE_RECORDS = 100_000
+
+
+class InsufficientWalletBalanceError(ValueError):
+    """Raised when a new purchase slot is requested without available checks."""
+
+
+
+def validate_idempotency_key(key: str | None) -> str:
+    if key is None or not IDEMPOTENCY_KEY_PATTERN.fullmatch(key):
+        raise ValueError("Требуется корректный заголовок Idempotency-Key длиной до 128 символов")
+    return key
+
+
+def _ensure_storage(db) -> None:
+    db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS full_report_requests (
+            account_id TEXT NOT NULL,
+            idempotency_key TEXT NOT NULL,
+            request_hash TEXT NOT NULL,
+            status TEXT NOT NULL CHECK (status IN ('processing', 'completed', 'failed')),
+            owner_token TEXT,
+            lease_expires_at TEXT,
+            response_json TEXT,
+            error_status INTEGER,
+            error_detail TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (account_id, idempotency_key)
+        )
+        """
+    )
+    db.execute(
+        """
+        CREATE INDEX IF NOT EXISTS idx_full_report_completed_payload_updated
+        ON full_report_requests(updated_at)
+        WHERE status = 'completed' AND response_json IS NOT NULL
+        """
+    )
+
+
+def report_request_hash(*, vin: str | None, plate: str | None) -> str:
+    """Return the canonical request fingerprint shared by key preparation and execution."""
+    # Match the canonical values accepted by CarRequest: trim and uppercase,
+    # and treat an empty optional plate/VIN exactly like a missing value.
+    normalized_vin = vin.strip().upper() if isinstance(vin, str) and vin.strip() else None
+    normalized_plate = re.sub(r"[\s-]", "", plate.strip().upper()) if isinstance(plate, str) and plate.strip() else None
+    # ApiPoint prioritizes VIN and ignores plate when VIN is present; these
+    # equivalent inputs must resolve to one purchase slot.
+    if normalized_vin:
+        normalized_plate = None
+    payload = json.dumps(
+        {"vin": normalized_vin, "plate": normalized_plate},
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def prepare_report_idempotency_key(
+    *,
+    account_id: str,
+    request_hash: str,
+) -> str:
+    """Atomically return the active purchase key for this account and vehicle."""
+    if not account_id or len(account_id) > 128:
+        raise ValueError("Некорректный идентификатор аккаунта")
+    initialize_wallet_storage()
+    now = datetime.now(timezone.utc).isoformat()
+    with _connect() as db:
+        _ensure_storage(db)
+        db.execute(
+            """
+            CREATE TABLE IF NOT EXISTS full_report_purchase_slots (
+                account_id TEXT NOT NULL,
+                request_hash TEXT NOT NULL,
+                idempotency_key TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (account_id, request_hash)
+            )
+            """
+        )
+        db.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_full_report_purchase_slots_account_key
+            ON full_report_purchase_slots(account_id, idempotency_key)
+            """
+        )
+        db.execute("BEGIN IMMEDIATE")
+        # Reclaim abandoned preparation slots and old failed attempts. Neither
+        # can represent a successful debit; completed tombstones remain forever
+        # so an old successful key can never become a second purchase.
+        retention_cutoff = (datetime.now(timezone.utc) - timedelta(days=90)).isoformat()
+        db.execute(
+            """
+            DELETE FROM full_report_purchase_slots
+            WHERE updated_at < ?
+              AND NOT EXISTS (
+                  SELECT 1 FROM full_report_requests r
+                  WHERE r.account_id = full_report_purchase_slots.account_id
+                    AND r.idempotency_key = full_report_purchase_slots.idempotency_key
+                    AND r.status IN ('processing', 'completed')
+              )
+            """,
+            (retention_cutoff,),
+        )
+        db.execute(
+            """
+            DELETE FROM full_report_requests
+            WHERE status = 'failed' AND updated_at < ?
+              AND NOT EXISTS (
+                  SELECT 1 FROM full_report_purchase_slots s
+                  WHERE s.account_id = full_report_requests.account_id
+                    AND s.idempotency_key = full_report_requests.idempotency_key
+              )
+            """,
+            (retention_cutoff,),
+        )
+        row = db.execute(
+            """
+            SELECT idempotency_key FROM full_report_purchase_slots
+            WHERE account_id = ? AND request_hash = ?
+            """,
+            (account_id, request_hash),
+        ).fetchone()
+        if row is not None:
+            existing_key = row["idempotency_key"]
+            previous_request = db.execute(
+                """
+                SELECT status FROM full_report_requests
+                WHERE account_id = ? AND idempotency_key = ?
+                """,
+                (account_id, existing_key),
+            ).fetchone()
+            if previous_request is None or previous_request["status"] != "failed":
+                # Preserve processing and completed slots for safe replay. A
+                # terminal failure, however, must not permanently block a
+                # legacy keyless client that cannot acknowledge/rotate keys.
+                db.commit()
+                return existing_key
+            replacement_key = uuid.uuid4().hex
+            db.execute(
+                """
+                UPDATE full_report_purchase_slots
+                SET idempotency_key = ?, updated_at = ?
+                WHERE account_id = ? AND request_hash = ? AND idempotency_key = ?
+                """,
+                (replacement_key, now, account_id, request_hash, existing_key),
+            )
+            db.commit()
+            return replacement_key
+
+        # Do not let accounts without checks create durable purchase slots.
+        # Existing slots are returned above even at zero balance so a
+        # previously paid report can always be replayed safely.
+        balance = db.execute(
+            """
+            SELECT COALESCE(paid_checks, 0) + COALESCE(gift_checks, 0) AS total_checks
+            FROM wallets WHERE account_id = ?
+            """,
+            (account_id,),
+        ).fetchone()
+        if balance is None or balance["total_checks"] < 1:
+            db.rollback()
+            raise InsufficientWalletBalanceError(
+                "Недостаточно проверок на балансе для подготовки полного отчёта"
+            )
+
+        account_slots = db.execute(
+            "SELECT COUNT(*) AS count FROM full_report_purchase_slots WHERE account_id = ?",
+            (account_id,),
+        ).fetchone()["count"]
+        total_slots = db.execute(
+            "SELECT COUNT(*) AS count FROM full_report_purchase_slots"
+        ).fetchone()["count"]
+        if account_slots >= MAX_ACCOUNT_PURCHASE_RECORDS or total_slots >= MAX_GLOBAL_PURCHASE_RECORDS:
+            db.commit()
+            raise RuntimeError("Достигнут лимит хранения ключей покупок; требуется обслуживание")
+        key = uuid.uuid4().hex
+        db.execute(
+            """
+            INSERT INTO full_report_purchase_slots
+                (account_id, request_hash, idempotency_key, updated_at)
+            VALUES (?, ?, ?, ?)
+            """,
+            (account_id, request_hash, key, now),
+        )
+        db.commit()
+        return key
+
+
+def acknowledge_report_idempotency_key(
+    *,
+    account_id: str,
+    request_hash: str,
+    idempotency_key: str,
+) -> bool:
+    """Acknowledge terminal requests; keep successful keys for safe replay.
+
+    Failed requests may release their slot because they never debit the wallet.
+    Successful requests retain their key so a lost acknowledgement cannot turn
+    a retry from another tab into a second purchase.
+    """
+    initialize_wallet_storage()
+    with _connect() as db:
+        _ensure_storage(db)
+        db.execute(
+            """
+            CREATE TABLE IF NOT EXISTS full_report_purchase_slots (
+                account_id TEXT NOT NULL,
+                request_hash TEXT NOT NULL,
+                idempotency_key TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (account_id, request_hash)
+            )
+            """
+        )
+        db.execute("BEGIN IMMEDIATE")
+        request = db.execute(
+            """
+            SELECT status FROM full_report_requests
+            WHERE account_id = ? AND idempotency_key = ?
+            """,
+            (account_id, idempotency_key),
+        ).fetchone()
+        if request is None or request["status"] not in {"completed", "failed"}:
+            db.commit()
+            return False
+        if request["status"] == "completed":
+            # Keep successful purchases bound to the same key. If the ack
+            # response is lost, another tab/retry must replay this report,
+            # never create a fresh billable purchase implicitly.
+            db.commit()
+            return True
+        cursor = db.execute(
+            """
+            DELETE FROM full_report_purchase_slots
+            WHERE account_id = ? AND request_hash = ? AND idempotency_key = ?
+            """,
+            (account_id, request_hash, idempotency_key),
+        )
+        db.commit()
+        return cursor.rowcount == 1
+
+
+def claim_report_request(
+    *,
+    account_id: str,
+    idempotency_key: str,
+    request_hash: str,
+) -> dict[str, Any]:
+    """Claim a report request or return its persisted state/result."""
+    validate_idempotency_key(idempotency_key)
+    if not account_id or len(account_id) > 128:
+        raise ValueError("Некорректный идентификатор аккаунта")
+
+    initialize_wallet_storage()
+    now_dt = datetime.now(timezone.utc)
+    now = now_dt.isoformat()
+    owner_token = uuid.uuid4().hex
+
+    with _connect() as db:
+        _ensure_storage(db)
+        db.execute("BEGIN IMMEDIATE")
+        # Keep the idempotency tombstone indefinitely, but discard bulky
+        # report payloads after 90 days. An expired key must never be treated
+        # as a new purchase because that could charge the customer twice.
+        payload_cutoff = (now_dt - timedelta(days=90)).isoformat()
+        db.execute(
+            """
+            UPDATE full_report_requests
+            SET response_json = NULL, updated_at = ?
+            WHERE status = 'completed' AND response_json IS NOT NULL
+              AND updated_at < ?
+            """,
+            (now, payload_cutoff),
+        )
+        row = db.execute(
+            """
+            SELECT * FROM full_report_requests
+            WHERE account_id = ? AND idempotency_key = ?
+            """,
+            (account_id, idempotency_key),
+        ).fetchone()
+
+        if row is None:
+            account_requests = db.execute(
+                "SELECT COUNT(*) AS count FROM full_report_requests WHERE account_id = ?",
+                (account_id,),
+            ).fetchone()["count"]
+            total_requests = db.execute(
+                "SELECT COUNT(*) AS count FROM full_report_requests"
+            ).fetchone()["count"]
+            if account_requests >= MAX_ACCOUNT_PURCHASE_RECORDS or total_requests >= MAX_GLOBAL_PURCHASE_RECORDS:
+                db.commit()
+                return {"status": "quota_exceeded"}
+            db.execute(
+                """
+                INSERT INTO full_report_requests
+                    (account_id, idempotency_key, request_hash, status,
+                     owner_token, lease_expires_at, created_at, updated_at)
+                VALUES (?, ?, ?, 'processing', ?, ?, ?, ?)
+                """,
+                (
+                    account_id,
+                    idempotency_key,
+                    request_hash,
+                    owner_token,
+                    (now_dt + PROCESSING_LEASE).isoformat(),
+                    now,
+                    now,
+                ),
+            )
+            db.commit()
+            return {"status": "claimed", "owner_token": owner_token}
+
+        if row["request_hash"] != request_hash:
+            db.commit()
+            return {"status": "key_conflict"}
+
+        if row["status"] == "completed":
+            db.commit()
+            if row["response_json"] is None:
+                return {"status": "expired"}
+            return {
+                "status": "completed",
+                "response": json.loads(row["response_json"]),
+            }
+
+        if row["status"] == "failed":
+            db.commit()
+            return {
+                "status": "failed",
+                "error_status": row["error_status"],
+                "error_detail": row["error_detail"],
+            }
+
+        lease_expires_at = datetime.fromisoformat(row["lease_expires_at"])
+        if lease_expires_at > now_dt:
+            db.commit()
+            return {"status": "in_progress"}
+
+        db.execute(
+            """
+            UPDATE full_report_requests
+            SET owner_token = ?, lease_expires_at = ?, updated_at = ?
+            WHERE account_id = ? AND idempotency_key = ?
+            """,
+            (
+                owner_token,
+                (now_dt + PROCESSING_LEASE).isoformat(),
+                now,
+                account_id,
+                idempotency_key,
+            ),
+        )
+        db.commit()
+    return {"status": "claimed", "owner_token": owner_token}
+
+
+def release_report_request(
+    *,
+    account_id: str,
+    idempotency_key: str,
+    owner_token: str,
+) -> dict[str, Any]:
+    """Release an owned claim, or return the state won by a concurrent worker."""
+    with _connect() as db:
+        _ensure_storage(db)
+        db.execute("BEGIN IMMEDIATE")
+        cursor = db.execute(
+            """
+            DELETE FROM full_report_requests
+            WHERE account_id = ? AND idempotency_key = ?
+              AND status = 'processing' AND owner_token = ?
+            """,
+            (account_id, idempotency_key, owner_token),
+        )
+        if cursor.rowcount == 1:
+            db.commit()
+            return {"status": "released"}
+
+        row = db.execute(
+            """
+            SELECT status, response_json, error_status, error_detail
+            FROM full_report_requests
+            WHERE account_id = ? AND idempotency_key = ?
+            """,
+            (account_id, idempotency_key),
+        ).fetchone()
+        db.commit()
+        if row is None:
+            return {"status": "missing"}
+        if row["status"] == "completed":
+            if row["response_json"] is None:
+                return {"status": "expired"}
+            return {"status": "completed", "response": json.loads(row["response_json"])}
+        if row["status"] == "failed":
+            return {
+                "status": "failed",
+                "error_status": row["error_status"],
+                "error_detail": row["error_detail"],
+            }
+        return {"status": row["status"]}
+
+
+def complete_report_request(
+    *,
+    account_id: str,
+    idempotency_key: str,
+    owner_token: str,
+    response: dict[str, Any],
+) -> dict[str, Any]:
+    """Atomically debit the wallet and persist the successful response."""
+    response_json = json.dumps(
+        response,
+        ensure_ascii=False,
+        separators=(",", ":"),
+        allow_nan=False,
+    )
+    initialize_wallet_storage()
+    now = datetime.now(timezone.utc).isoformat()
+
+    with _connect() as db:
+        _ensure_storage(db)
+        _create_charge_storage(db)
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute(
+            """
+            SELECT status, owner_token, response_json
+            FROM full_report_requests
+            WHERE account_id = ? AND idempotency_key = ?
+            """,
+            (account_id, idempotency_key),
+        ).fetchone()
+        if row is None:
+            db.rollback()
+            return {"status": "missing"}
+        if row["status"] == "completed":
+            db.commit()
+            if row["response_json"] is None:
+                return {"status": "expired"}
+            return {
+                "status": "completed",
+                "response": json.loads(row["response_json"]),
+            }
+        if row["status"] != "processing" or row["owner_token"] != owner_token:
+            db.commit()
+            return {"status": "lease_lost"}
+
+        charge = _settle_check_reservation_in_transaction(
+            db,
+            account_id=account_id,
+            idempotency_key=idempotency_key,
+            now=now,
+        )
+        if charge is None:
+            # Backward-compatible path for direct/internal callers that have
+            # not created a reservation. The HTTP purchase route always does.
+            charge = _consume_check_in_transaction(
+                db,
+                account_id=account_id,
+                idempotency_key=idempotency_key,
+                now=now,
+            )
+        response["wallet"] = charge["balance"]
+        response_json = json.dumps(
+            response,
+            ensure_ascii=False,
+            separators=(",", ":"),
+            allow_nan=False,
+        )
+        db.execute(
+            """
+            UPDATE full_report_requests
+            SET status = 'completed', owner_token = NULL, lease_expires_at = NULL,
+                response_json = ?, updated_at = ?
+            WHERE account_id = ? AND idempotency_key = ? AND owner_token = ?
+            """,
+            (response_json, now, account_id, idempotency_key, owner_token),
+        )
+        db.commit()
+    return {"status": "completed", "response": response}
+
+
+def fail_report_request(
+    *,
+    account_id: str,
+    idempotency_key: str,
+    owner_token: str,
+    error_status: int,
+    error_detail: str,
+) -> dict[str, Any]:
+    """Persist a terminal failure without changing the wallet."""
+    initialize_wallet_storage()
+    now = datetime.now(timezone.utc).isoformat()
+    with _connect() as db:
+        _ensure_storage(db)
+        db.execute("BEGIN IMMEDIATE")
+        cursor = db.execute(
+            """
+            UPDATE full_report_requests
+            SET status = 'failed', owner_token = NULL, lease_expires_at = NULL,
+                error_status = ?, error_detail = ?, updated_at = ?
+            WHERE account_id = ? AND idempotency_key = ?
+              AND status = 'processing' AND owner_token = ?
+            """,
+            (
+                error_status,
+                error_detail,
+                now,
+                account_id,
+                idempotency_key,
+                owner_token,
+            ),
+        )
+        if cursor.rowcount == 1:
+            _release_check_reservation_in_transaction(
+                db,
+                account_id=account_id,
+                idempotency_key=idempotency_key,
+                now=now,
+            )
+            db.commit()
+            return {"status": "failed"}
+
+        # The lease may have moved to another worker. Never report a terminal
+        # failure unless this owner actually stored it.
+        row = db.execute(
+            """
+            SELECT status, response_json, error_status, error_detail
+            FROM full_report_requests
+            WHERE account_id = ? AND idempotency_key = ?
+            """,
+            (account_id, idempotency_key),
+        ).fetchone()
+        db.commit()
+    if row is None:
+        return {"status": "missing"}
+    if row["status"] == "completed":
+        return {"status": "completed", "response": json.loads(row["response_json"])}
+    if row["status"] == "failed":
+        return {
+            "status": "failed",
+            "error_status": row["error_status"],
+            "error_detail": row["error_detail"],
+            "persisted_by_other_owner": True,
+        }
+    return {"status": row["status"]}

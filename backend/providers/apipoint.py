@@ -19,14 +19,31 @@ VIN_PATTERN = re.compile(r"^[A-HJ-NPR-Z0-9]{17}$")
 PLATE_PATTERN = re.compile(r"^[АВЕКМНОРСТУХ]\d{3}[АВЕКМНОРСТУХ]{2}\d{2,3}$")
 
 
+def _bounded_env_int(name: str, *, default: int, minimum: int, maximum: int) -> int:
+    """Read a bounded integer setting without letting bad env values break startup."""
+    try:
+        configured = int(os.getenv(name, str(default)))
+    except (TypeError, ValueError):
+        return default
+    return max(minimum, min(maximum, configured))
+
+
 class ApiPointProvider(VehicleReportProvider):
     name = "apipoint"
 
     def __init__(self) -> None:
         self.api_key = os.getenv("APIPOINT_API_KEY", "").strip()
-        self.timeout = max(5, int(os.getenv("APIPOINT_TIMEOUT_SECONDS", "30")))
-        self.max_wait_seconds = max(30, min(600, int(os.getenv("APIPOINT_REPORT_MAX_WAIT_SECONDS", "300"))))
-        self.poll_interval_seconds = max(5, min(30, int(os.getenv("APIPOINT_POLL_INTERVAL_SECONDS", "10"))))
+        # Keep every HTTP call bounded so the complete provider operation
+        # remains below the 15-minute idempotency lease.
+        self.timeout = _bounded_env_int(
+            "APIPOINT_TIMEOUT_SECONDS", default=30, minimum=5, maximum=30
+        )
+        self.max_wait_seconds = _bounded_env_int(
+            "APIPOINT_REPORT_MAX_WAIT_SECONDS", default=300, minimum=30, maximum=600
+        )
+        self.poll_interval_seconds = _bounded_env_int(
+            "APIPOINT_POLL_INTERVAL_SECONDS", default=10, minimum=5, maximum=30
+        )
 
     def status(self) -> dict[str, Any]:
         configured = bool(self.api_key)
@@ -41,7 +58,12 @@ class ApiPointProvider(VehicleReportProvider):
             ),
         }
 
-    def _call(self, payload: dict[str, Any]) -> dict[str, Any]:
+    def _call(
+        self,
+        payload: dict[str, Any],
+        *,
+        deadline: float | None = None,
+    ) -> dict[str, Any]:
         if not self.api_key:
             raise ProviderNotConfigured("ApiPoint не настроен: на сервере отсутствует APIPOINT_API_KEY")
         request = Request(
@@ -54,20 +76,42 @@ class ApiPointProvider(VehicleReportProvider):
             },
             method="POST",
         )
+        request_deadline = deadline if deadline is not None else time.monotonic() + self.timeout
         try:
-            with urlopen(request, timeout=self.timeout) as response:
-                try:
-                    raw = response.read().decode("utf-8")
-                except UnicodeDecodeError as error:
-                    raise ProviderError("ApiPoint вернул ответ в некорректной кодировке") from error
+            remaining = request_deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("ApiPoint operation deadline exceeded")
+            with urlopen(request, timeout=min(self.timeout, remaining)) as response:
+                chunks: list[bytes] = []
+                while True:
+                    remaining = request_deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise TimeoutError("ApiPoint operation deadline exceeded")
+                    socket = getattr(
+                        getattr(getattr(response, "fp", None), "raw", None),
+                        "_sock",
+                        None,
+                    )
+                    if socket is not None:
+                        socket.settimeout(min(self.timeout, remaining))
+                    reader = getattr(response, "read1", None) or response.read
+                    chunk = reader(64 * 1024)
+                    if not chunk:
+                        break
+                    chunks.append(chunk)
+                    if time.monotonic() >= request_deadline:
+                        raise TimeoutError("ApiPoint operation deadline exceeded")
+                raw = b"".join(chunks).decode("utf-8")
         except HTTPError as error:
             raise ProviderError(f"ApiPoint вернул HTTP {error.code}") from error
-        except (URLError, TimeoutError) as error:
-            raise ProviderError("Не удалось связаться с ApiPoint") from error
+        except UnicodeDecodeError as error:
+            raise ProviderError("ApiPoint вернул ответ в некорректной кодировке") from error
+        except (URLError, TimeoutError, OSError) as error:
+            raise ProviderError("Превышено время ожидания ответа ApiPoint") from error
         try:
             data = json.loads(raw)
-        except json.JSONDecodeError as error:
-            raise ProviderError("ApiPoint вернул некорректный JSON") from error
+        except (UnicodeDecodeError, json.JSONDecodeError) as error:
+            raise ProviderError("ApiPoint вернул некорректный JSON или кодировку") from error
         if not isinstance(data, dict):
             raise ProviderError("ApiPoint вернул неожиданный формат ответа")
         if data.get("status") not in (None, 200, "200"):
@@ -118,8 +162,8 @@ class ApiPointProvider(VehicleReportProvider):
             "data": result,
         }
 
-    def _resolve_vin(self, plate: str) -> str:
-        data = self._call({"sources": "number2vin", "gosnomer": plate})
+    def _resolve_vin(self, plate: str, *, deadline: float | None = None) -> str:
+        data = self._call({"sources": "number2vin", "gosnomer": plate}, deadline=deadline)
         source = data.get("result", {}).get("number2vin", {})
         resolved = source.get("result", {}).get("vin")
         if source.get("error") is not False or not isinstance(resolved, str) or not VIN_PATTERN.fullmatch(resolved):
@@ -134,28 +178,43 @@ class ApiPointProvider(VehicleReportProvider):
         if not normalized_vin and not PLATE_PATTERN.fullmatch(normalized_plate):
             raise ValueError("Укажите корректный VIN или российский госномер")
 
-        # reportjson accepts VIN or frame; resolve a plate to VIN first.
-        report_vin = normalized_vin or self._resolve_vin(normalized_plate)
-        created = self._call({"sources": "reportjson", "mode": "create", "vin": report_vin})
+        # Keep the entire provider operation below the 15-minute idempotency
+        # lease, with time left for the backend to persist its final state.
+        operation_budget = min(
+            self.max_wait_seconds + 3 * self.timeout + self.poll_interval_seconds,
+            840,
+        )
+        deadline = time.monotonic() + operation_budget
+        report_vin = normalized_vin or self._resolve_vin(normalized_plate, deadline=deadline)
+        created = self._call(
+            {"sources": "reportjson", "mode": "create", "vin": report_vin},
+            deadline=deadline,
+        )
         task = self._source_result(created).get("Task")
         if not isinstance(task, dict) or not task.get("ID"):
             raise ProviderError("ApiPoint не вернул идентификатор задачи отчёта")
         task_id = task["ID"]
 
-        deadline = time.monotonic() + self.max_wait_seconds
-        while time.monotonic() < deadline:
-            checked = self._call({"sources": "reportjson", "mode": "check", "id": task_id})
+        poll_deadline = min(deadline, time.monotonic() + self.max_wait_seconds)
+        while time.monotonic() < poll_deadline:
+            checked = self._call(
+                {"sources": "reportjson", "mode": "check", "id": task_id},
+                deadline=deadline,
+            )
             task_state = self._source_result(checked).get("Task")
             if not isinstance(task_state, dict):
                 raise ProviderError("ApiPoint вернул некорректный статус задачи")
             if task_state.get("Error") or task_state.get("Status") in (2, 3, 4, "Failed", "Error", "failed", "error"):
                 raise ProviderError("ApiPoint не смог сформировать автомобильный отчёт")
             if task_state.get("Status") in (1, "1", "Completed", "completed"):
-                result = self._call({"sources": "reportjson", "mode": "result", "id": task_id})
+                result = self._call(
+                    {"sources": "reportjson", "mode": "result", "id": task_id},
+                    deadline=deadline,
+                )
                 report_data = self._source_result(result)
                 if report_data.get("Error"):
                     raise ProviderError("ApiPoint вернул ошибку при получении отчёта")
-                if isinstance(report_data.get("Task"), dict) and report_data["Task"].get("Status") != 1:
+                if isinstance(report_data.get("Task"), dict) and report_data["Task"]["Status"] not in (1, "1", "Completed", "completed"):
                     raise ProviderError("ApiPoint ещё не завершил формирование отчёта")
                 return {
                     "provider": self.name,
@@ -165,5 +224,7 @@ class ApiPointProvider(VehicleReportProvider):
                     "price": result.get("price"),
                     "report": report_data,
                 }
-            time.sleep(self.poll_interval_seconds)
+            remaining = poll_deadline - time.monotonic()
+            if remaining > 0:
+                time.sleep(min(self.poll_interval_seconds, remaining))
         raise ProviderError("ApiPoint ещё формирует отчёт. Попробуйте запросить результат позже.")
