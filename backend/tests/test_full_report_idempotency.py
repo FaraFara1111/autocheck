@@ -284,6 +284,17 @@ class FullReportIdempotencyTests(unittest.TestCase):
             account_id=ACCOUNT["account_id"],
             request_hash=request_hash,
         )
+        claim = claim_report_request(
+            account_id=ACCOUNT["account_id"],
+            idempotency_key=existing_key,
+            request_hash=request_hash,
+        )
+        complete_report_request(
+            account_id=ACCOUNT["account_id"],
+            idempotency_key=existing_key,
+            owner_token=claim["owner_token"],
+            response={"status": "full", "report": {"ok": True}},
+        )
         with wallet._connect() as db:
             db.execute(
                 "UPDATE wallets SET paid_checks = 0, gift_checks = 0 WHERE account_id = ?",
