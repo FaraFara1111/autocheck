@@ -38,7 +38,8 @@ Required environment:
 - `APIPOINT_API_KEY`: ApiPoint server-side key for preliminary checks.
 - `AUTOCHECK_FULL_REPORT_PROVIDER=antiperekup`.
 - `ANTIPEREKUP_API_KEY`: Antiperekup server-side key for full PDF reports.
-- `AUTOCHECK_ADMIN_EMAIL`: email of the administrator account.
+- `AUTOCHECK_ADMIN_ACCOUNT_ID`: immutable ID of the registered owner account; this alone grants admin access.
+- `AUTOCHECK_ADMIN_EMAIL`: informational contact email only; it does not grant admin access.
 
 ### Worker application
 

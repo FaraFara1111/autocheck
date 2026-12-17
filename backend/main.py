@@ -21,7 +21,7 @@ try:
     from .providers.base import ProviderError, ProviderNotConfigured
     from .wallet_charges import consume_check
     from .vin_decoder import decode_vin_with_nhtsa
-    from .auth import initialize_auth_storage, login_account, register_account, resolve_session, revoke_session
+    from .auth import is_admin_account, initialize_auth_storage, login_account, register_account, resolve_session, revoke_session
     from .wallet import get_wallet_balance, get_wallet_ledger, redeem_promo_code, reserve_daily_short_check, release_daily_short_check
     from .admin import get_admin_overview, list_users, adjust_user_wallet, admin_create_promo
     from .telegram_bot import initialize_telegram_storage, process_telegram_update, validate_webhook_secret
@@ -32,7 +32,7 @@ except ImportError:
     from providers.base import ProviderError, ProviderNotConfigured
     from wallet_charges import consume_check
     from vin_decoder import decode_vin_with_nhtsa
-    from auth import initialize_auth_storage, login_account, register_account, resolve_session, revoke_session
+    from auth import is_admin_account, initialize_auth_storage, login_account, register_account, resolve_session, revoke_session
     from wallet import get_wallet_balance, get_wallet_ledger, redeem_promo_code, reserve_daily_short_check, release_daily_short_check
     from admin import get_admin_overview, list_users, adjust_user_wallet, admin_create_promo
     from telegram_bot import initialize_telegram_storage, process_telegram_update, validate_webhook_secret
@@ -173,8 +173,7 @@ def current_account(
 
 
 def require_admin(account=Depends(current_account)):
-    configured_email = os.getenv("AUTOCHECK_ADMIN_EMAIL", "").strip().lower()
-    if not configured_email or account["email"].strip().lower() != configured_email:
+    if not is_admin_account(account):
         raise HTTPException(status_code=403, detail="Доступ только для администратора")
     return account
 
@@ -270,7 +269,7 @@ def me(account=Depends(current_account)):
     return {
         "account_id": account["account_id"],
         "email": account["email"],
-        "is_admin": bool(os.getenv("AUTOCHECK_ADMIN_EMAIL", "").strip()) and account["email"].strip().lower() == os.getenv("AUTOCHECK_ADMIN_EMAIL", "").strip().lower(),
+        "is_admin": is_admin_account(account),
         "balance": get_wallet_balance(account_id=account["account_id"]),
     }
 

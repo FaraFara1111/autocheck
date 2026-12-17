@@ -20,13 +20,15 @@ Do not change the existing Flutter/Gradle service to run this backend.
 
 ## Environment variables
 
-Required:
+Required for production:
 
+- `DATABASE_URL` — PostgreSQL connection URL. The production image includes the `psycopg` driver; SQLite is only a local-development fallback. Do not rely on an ephemeral SQLite file for Dada Cloud production.
 - `AUTOCHECK_VEHICLE_PROVIDER=apipoint` — preliminary check provider.
 - `APIPOINT_API_KEY` — private ApiPoint token for preliminary checks; enter only in hosting secrets.
 - `AUTOCHECK_FULL_REPORT_PROVIDER=antiperekup` — full PDF report provider.
 - `ANTIPEREKUP_API_KEY` — private Antiperekup token; enter only in hosting secrets.
-- `AUTOCHECK_ADMIN_EMAIL` — email address of the registered administrator account.
+- `AUTOCHECK_ADMIN_ACCOUNT_ID` — immutable ID of the registered owner account; this is the only value that grants administrator access.
+- `AUTOCHECK_ADMIN_EMAIL` — informational owner email only; it does not grant administrator access. Copy the account ID from the Account screen after signing in.
 
 Recommended:
 
@@ -34,7 +36,7 @@ Recommended:
 - `ANTIPEREKUP_HTTP_TIMEOUT_SECONDS=30`
 - `ANTIPEREKUP_REPORT_TIMEOUT_SECONDS=600` (provider PDF reports may take up to 10 minutes)
 - `ANTIPEREKUP_REPORT_POLL_SECONDS=15`
-- `AUTOCHECK_DB_PATH` — absolute path to a file on a persistent mounted disk, for example `/data/autocheck.sqlite3` **only if** the platform confirms that `/data` is the persistent mount.
+- `AUTOCHECK_DB_PATH` — local SQLite fallback only; leave unset in production when `DATABASE_URL` points to PostgreSQL.
 
 Optional:
 
@@ -50,7 +52,7 @@ After deployment, these endpoints should respond:
 - `/health` — `{"status":"healthy"}`.
 - `/integrations/status` — provider readiness without exposing the API key.
 
-The database must be on persistent storage. Otherwise accounts, sessions, balances, and wallet history can be lost when the service is recreated.
+PostgreSQL must be reachable from both the API and Telegram Worker services. Both services must use the same `DATABASE_URL`; otherwise accounts, sessions, balances, report jobs, and payment records will diverge.
 
 ## Vehicle-data providers
 

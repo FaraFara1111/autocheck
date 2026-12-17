@@ -402,6 +402,29 @@ class _AccountScreenState extends State<AccountScreen> {
                       textAlign: TextAlign.center,
                       style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
                     ),
+                    const SizedBox(height: 8),
+                    Card(
+                      child: ListTile(
+                        leading: const Icon(Icons.fingerprint),
+                        title: const Text('ID аккаунта'),
+                        subtitle: SelectableText(
+                          _account?['account_id']?.toString() ?? '—',
+                        ),
+                        trailing: IconButton(
+                          tooltip: 'Скопировать ID',
+                          icon: const Icon(Icons.copy),
+                          onPressed: () async {
+                            final accountId = _account?['account_id']?.toString();
+                            if (accountId == null || accountId.isEmpty) return;
+                            await Clipboard.setData(ClipboardData(text: accountId));
+                            if (!mounted) return;
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(content: Text('ID аккаунта скопирован')),
+                            );
+                          },
+                        ),
+                      ),
+                    ),
                     const SizedBox(height: 24),
                     if (_account?['is_admin'] == true) ...[
                       Card(
