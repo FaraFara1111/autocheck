@@ -70,6 +70,57 @@ class TelegramAccountTests(unittest.TestCase):
         self.assertTrue(claim_telegram_update(update_id=987654))
         self.assertFalse(claim_telegram_update(update_id=987654))
 
+    def test_full_report_header_idempotency_key_replays_without_second_charge(self):
+        account_id = "telegram-header-idempotency-test"
+        with wallet._connect() as db:
+            db.execute(
+                "INSERT INTO wallets (account_id, paid_checks, gift_checks, updated_at) VALUES (?, 1, 0, 'now')",
+                (account_id,),
+            )
+
+        class FakeProvider:
+            calls = 0
+
+            def status(self):
+                return {"ready": True}
+
+            def get_report(self, *, vin=None, plate=None):
+                self.calls += 1
+                return {
+                    "provider": "test",
+                    "vin": vin,
+                    "plate": plate,
+                    "price": "39.00",
+                    "report": {"probeg": {"error": False, "result": [{"mileage": 100000}]}},
+                }
+
+        provider = FakeProvider()
+        request = main.Request({
+            "type": "http",
+            "method": "POST",
+            "path": "/check-car/full",
+            "headers": [],
+            "client": ("127.0.0.1", 12345),
+        })
+        car = main.CarRequest(vin="1HGCM82633A004352")
+        with patch.object(main, "get_provider", return_value=provider):
+            first = main.check_car_full(
+                car=car,
+                http_request=request,
+                account={"account_id": account_id},
+                idempotency_key_header="flutter-header-key",
+            )
+            replay = main.check_car_full(
+                car=car,
+                http_request=request,
+                account={"account_id": account_id},
+                idempotency_key_header="flutter-header-key",
+            )
+
+        self.assertEqual(first, replay)
+        self.assertEqual(provider.calls, 1)
+        self.assertEqual(wallet.get_wallet_balance(account_id=account_id)["total_checks"], 0)
+
     def test_full_report_provider_attempt_has_one_atomic_owner(self):
         account_id = "telegram-attempt-owner"
         first = claim_full_report_attempt(
