@@ -1,7 +1,9 @@
 """Atomic, idempotent wallet debit for successful full vehicle reports."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+import json
+import os
 from typing import Any
 
 try:
@@ -10,7 +12,26 @@ except ImportError:
     from wallet import _connect, initialize_wallet_storage
 
 
-def consume_check(*, account_id: str, idempotency_key: str) -> dict[str, Any]:
+def _expire_stored_reports(db) -> None:
+    """Remove raw report payloads after a bounded recovery window; retain charge history."""
+    try:
+        retention_days = int(os.getenv("AUTOCHECK_FULL_REPORT_RETENTION_DAYS", "30"))
+    except (TypeError, ValueError):
+        retention_days = 30
+    if retention_days < 1 or retention_days > 3650:
+        retention_days = 30
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=retention_days)).isoformat()
+    db.execute(
+        """
+        UPDATE wallet_check_charges
+        SET report_json = NULL
+        WHERE report_json IS NOT NULL AND created_at < ?
+        """,
+        (cutoff,),
+    )
+
+
+def consume_check(*, account_id: str, idempotency_key: str, report_payload: dict[str, Any] | None = None, request_fingerprint: str | None = None) -> dict[str, Any]:
     """Consume one check, spending gift checks before paid checks.
 
     Call this only after a full report has been successfully obtained and
@@ -33,15 +54,35 @@ def consume_check(*, account_id: str, idempotency_key: str) -> dict[str, Any]:
                 idempotency_key TEXT NOT NULL,
                 source TEXT NOT NULL CHECK (source IN ('gift', 'paid')),
                 created_at TEXT NOT NULL,
+                report_json TEXT,
+                request_fingerprint TEXT,
+                PRIMARY KEY (account_id, idempotency_key)
+            )
+            """
+        )
+        db.execute(
+            """
+            CREATE TABLE IF NOT EXISTS wallet_report_attempts (
+                account_id TEXT NOT NULL,
+                idempotency_key TEXT NOT NULL,
+                request_fingerprint TEXT NOT NULL,
+                started_at TEXT NOT NULL,
+                lease_expires_at TEXT NOT NULL,
                 PRIMARY KEY (account_id, idempotency_key)
             )
             """
         )
         db.execute("BEGIN IMMEDIATE")
+        columns = {row["name"] for row in db.execute("PRAGMA table_info(wallet_check_charges)")}
+        if "report_json" not in columns:
+            db.execute("ALTER TABLE wallet_check_charges ADD COLUMN report_json TEXT")
+        if "request_fingerprint" not in columns:
+            db.execute("ALTER TABLE wallet_check_charges ADD COLUMN request_fingerprint TEXT")
+        _expire_stored_reports(db)
 
         previous = db.execute(
             """
-            SELECT source FROM wallet_check_charges
+            SELECT source, report_json, request_fingerprint FROM wallet_check_charges
             WHERE account_id = ? AND idempotency_key = ?
             """,
             (account_id, idempotency_key),
@@ -58,7 +99,12 @@ def consume_check(*, account_id: str, idempotency_key: str) -> dict[str, Any]:
             return {
                 "success": True,
                 "already_charged": True,
+                "idempotency_conflict": bool(
+                    previous["request_fingerprint"] and request_fingerprint
+                    and previous["request_fingerprint"] != request_fingerprint
+                ),
                 "charged_from": previous["source"],
+                "report_payload": json.loads(previous["report_json"]) if previous["report_json"] else None,
                 "balance": {
                     "paid_checks": paid,
                     "gift_checks": gifted,
@@ -92,10 +138,10 @@ def consume_check(*, account_id: str, idempotency_key: str) -> dict[str, Any]:
         db.execute(
             """
             INSERT INTO wallet_check_charges
-                (account_id, idempotency_key, source, created_at)
-            VALUES (?, ?, ?, ?)
+                (account_id, idempotency_key, source, created_at, report_json, request_fingerprint)
+            VALUES (?, ?, ?, ?, ?, ?)
             """,
-            (account_id, idempotency_key, source, now),
+            (account_id, idempotency_key, source, now, json.dumps(report_payload, ensure_ascii=False) if report_payload is not None else None, request_fingerprint),
         )
         db.execute(
             """
@@ -111,6 +157,17 @@ def consume_check(*, account_id: str, idempotency_key: str) -> dict[str, Any]:
                 now,
             ),
         )
+        # Persist the debit/report and release the wallet-wide provider lock
+        # in one transaction. A crash after commit cannot strand a paid wallet
+        # behind an unnecessary 15-minute lease.
+        db.execute(
+            """
+            UPDATE wallet_report_attempts
+            SET lease_expires_at = ?
+            WHERE account_id = ? AND idempotency_key = ?
+            """,
+            (now, account_id, idempotency_key),
+        )
 
         balance = db.execute(
             "SELECT paid_checks, gift_checks FROM wallets WHERE account_id = ?",
@@ -122,9 +179,164 @@ def consume_check(*, account_id: str, idempotency_key: str) -> dict[str, Any]:
         "success": True,
         "already_charged": False,
         "charged_from": source,
+        "report_payload": report_payload,
         "balance": {
             "paid_checks": balance["paid_checks"],
             "gift_checks": balance["gift_checks"],
             "total_checks": balance["paid_checks"] + balance["gift_checks"],
         },
     }
+
+
+def get_charged_report(*, account_id: str, idempotency_key: str, request_fingerprint: str | None = None) -> dict[str, Any] | None:
+    """Return a report committed atomically with a wallet debit, if one exists."""
+    initialize_wallet_storage()
+    with _connect() as db:
+        db.execute(
+            """
+            CREATE TABLE IF NOT EXISTS wallet_check_charges (
+                account_id TEXT NOT NULL,
+                idempotency_key TEXT NOT NULL,
+                source TEXT NOT NULL CHECK (source IN ('gift', 'paid')),
+                created_at TEXT NOT NULL,
+                report_json TEXT,
+                request_fingerprint TEXT,
+                PRIMARY KEY (account_id, idempotency_key)
+            )
+            """
+        )
+        db.execute("BEGIN IMMEDIATE")
+        columns = {row["name"] for row in db.execute("PRAGMA table_info(wallet_check_charges)")}
+        if "report_json" not in columns:
+            db.execute("ALTER TABLE wallet_check_charges ADD COLUMN report_json TEXT")
+        if "request_fingerprint" not in columns:
+            db.execute("ALTER TABLE wallet_check_charges ADD COLUMN request_fingerprint TEXT")
+        _expire_stored_reports(db)
+        row = db.execute(
+            """
+            SELECT report_json, request_fingerprint FROM wallet_check_charges
+            WHERE account_id = ? AND idempotency_key = ?
+            """,
+            (account_id, idempotency_key),
+        ).fetchone()
+        db.commit()
+    if row is None:
+        return None
+    if row["request_fingerprint"] and request_fingerprint and row["request_fingerprint"] != request_fingerprint:
+        return {"charged": True, "idempotency_conflict": True, "report_payload": None}
+    if not row["report_json"]:
+        return {"charged": True, "report_payload": None}
+    return {"charged": True, "report_payload": json.loads(row["report_json"])}
+
+
+
+def claim_full_report_attempt(
+    *, account_id: str, idempotency_key: str, request_fingerprint: str,
+) -> str:
+    """Atomically assign one caller as owner of a full-report provider attempt.
+
+    Returns "claimed" for the sole owner. Replays are rejected while the
+    attempt is live, and become uncertain after the lease expires: an external
+    provider may already have charged, so the same key must never call again.
+    """
+    from datetime import timedelta
+
+    if not account_id or len(account_id) > 128:
+        raise ValueError("Некорректный идентификатор аккаунта")
+    if not idempotency_key or len(idempotency_key) > 128:
+        raise ValueError("Некорректный ключ операции")
+    if not request_fingerprint or len(request_fingerprint) > 128:
+        raise ValueError("Некорректный отпечаток запроса")
+
+    initialize_wallet_storage()
+    now = datetime.now(timezone.utc)
+    timestamp = now.isoformat()
+    # The mobile client allows up to six minutes for a provider response.
+    # Keep the wallet-wide lock longer so a slow first request cannot overlap
+    # a second paid provider call under a different idempotency key.
+    lease_expires = (now + timedelta(minutes=15)).isoformat()
+    with _connect() as db:
+        db.execute(
+            """
+            CREATE TABLE IF NOT EXISTS wallet_report_attempts (
+                account_id TEXT NOT NULL,
+                idempotency_key TEXT NOT NULL,
+                request_fingerprint TEXT NOT NULL,
+                started_at TEXT NOT NULL,
+                lease_expires_at TEXT NOT NULL,
+                PRIMARY KEY (account_id, idempotency_key)
+            )
+            """
+        )
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute(
+            """
+            SELECT request_fingerprint, lease_expires_at
+            FROM wallet_report_attempts
+            WHERE account_id = ? AND idempotency_key = ?
+            """,
+            (account_id, idempotency_key),
+        ).fetchone()
+        if row is not None:
+            db.commit()
+            if row["request_fingerprint"] != request_fingerprint:
+                return "conflict"
+            try:
+                expiry = datetime.fromisoformat(row["lease_expires_at"])
+            except (TypeError, ValueError):
+                return "uncertain"
+            return "in_progress" if expiry > now else "uncertain"
+
+        # Serialize distinct full-report purchases for one wallet. Without
+        # this guard two different keys can both observe the last credit and
+        # call the paid provider before only one debit succeeds.
+        active = db.execute(
+            """
+            SELECT 1 FROM wallet_report_attempts
+            WHERE account_id = ? AND lease_expires_at > ?
+            LIMIT 1
+            """,
+            (account_id, timestamp),
+        ).fetchone()
+        if active is not None:
+            db.commit()
+            return "in_progress"
+
+        # Re-check spendable balance under the same write lock that claims
+        # the wallet. The earlier API-level balance read is only a fast path;
+        # another purchase may have consumed the last check in the meantime.
+        balance = db.execute(
+            "SELECT paid_checks, gift_checks FROM wallets WHERE account_id = ?",
+            (account_id,),
+        ).fetchone()
+        if balance is None or balance["paid_checks"] + balance["gift_checks"] < 1:
+            db.commit()
+            return "insufficient_balance"
+
+        db.execute(
+            """
+            INSERT INTO wallet_report_attempts
+                (account_id, idempotency_key, request_fingerprint, started_at, lease_expires_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (account_id, idempotency_key, request_fingerprint, timestamp, lease_expires),
+        )
+        db.commit()
+    return "claimed"
+
+def complete_full_report_attempt(*, account_id: str, idempotency_key: str) -> None:
+    """Release the per-account provider lock after the debit and report are durable."""
+    initialize_wallet_storage()
+    now = datetime.now(timezone.utc).isoformat()
+    with _connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute(
+            """
+            UPDATE wallet_report_attempts
+            SET lease_expires_at = ?
+            WHERE account_id = ? AND idempotency_key = ?
+            """,
+            (now, account_id, idempotency_key),
+        )
+        db.commit()
+

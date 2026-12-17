@@ -1,4 +1,6 @@
+import asyncio
 import hashlib
+import hmac
 import json
 import logging
 import os
@@ -35,7 +37,7 @@ try:
     from .report import build_empty_report, normalize_apipoint_report
     from .providers import get_provider, get_provider_status
     from .providers.base import ProviderError, ProviderNotConfigured
-    from .wallet_charges import consume_check
+    from .wallet_charges import claim_full_report_attempt, complete_full_report_attempt, consume_check, get_charged_report
     from .vin_decoder import decode_vin_with_nhtsa
     from .auth import (
         is_admin_account,
@@ -46,6 +48,7 @@ try:
     )
     from .wallet import get_wallet_balance, get_wallet_ledger, redeem_promo_code
     from .admin import get_admin_overview, list_users, adjust_user_wallet, admin_create_promo
+    from .telegram_bot import configure_webhook, process_update
 except ImportError:
     # Also supports running Uvicorn from inside the backend folder.
     from abuse_controls import (
@@ -70,7 +73,7 @@ except ImportError:
     from report import build_empty_report, normalize_apipoint_report
     from providers import get_provider, get_provider_status
     from providers.base import ProviderError, ProviderNotConfigured
-    from wallet_charges import consume_check
+    from wallet_charges import claim_full_report_attempt, complete_full_report_attempt, consume_check, get_charged_report
     from vin_decoder import decode_vin_with_nhtsa
     from auth import (
         is_admin_account,
@@ -81,6 +84,7 @@ except ImportError:
     )
     from wallet import get_wallet_balance, get_wallet_ledger, redeem_promo_code
     from admin import get_admin_overview, list_users, adjust_user_wallet, admin_create_promo
+    from telegram_bot import configure_webhook, process_update
 
 app = FastAPI(
     title="AutoCheck API",
@@ -235,6 +239,74 @@ def health():
     return {"status": "healthy"}
 
 
+@app.on_event("startup")
+async def configure_telegram_webhook_on_startup():
+    """Register Telegram's webhook when all required secrets are configured."""
+    try:
+        await asyncio.to_thread(configure_webhook)
+    except Exception:
+        logger.exception("Telegram webhook configuration failed; API startup continues")
+
+
+@app.post("/telegram/webhook")
+async def telegram_webhook(
+    request: Request,
+    x_telegram_bot_api_secret_token: str | None = Header(default=None),
+):
+    """Receive authenticated Telegram updates."""
+    secret = os.getenv("TELEGRAM_WEBHOOK_SECRET", "").strip()
+    if not secret or not x_telegram_bot_api_secret_token or not hmac.compare_digest(
+        secret, x_telegram_bot_api_secret_token
+    ):
+        raise HTTPException(status_code=403, detail="Invalid Telegram webhook secret")
+    # Operator kill switch: disable all Telegram command processing without
+    # relying on token removal or webhook deletion.
+    if os.getenv("AUTOCHECK_TELEGRAM_ENABLED", "true").strip().lower() not in {"1", "true", "yes", "on"}:
+        raise HTTPException(status_code=503, detail="Telegram bot is temporarily disabled")
+    # Removing the bot token must also stop command execution: an old webhook
+    # can remain registered at Telegram after credentials are revoked.
+    if not os.getenv("TELEGRAM_BOT_TOKEN", "").strip():
+        raise HTTPException(status_code=503, detail="Telegram bot credentials are not configured")
+    max_body_size = 1024 * 1024
+    content_length = request.headers.get("content-length")
+    if content_length is not None:
+        try:
+            declared_size = int(content_length)
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail="Invalid Content-Length") from error
+        if declared_size < 0:
+            raise HTTPException(status_code=400, detail="Invalid Content-Length")
+        if declared_size > max_body_size:
+            raise HTTPException(status_code=413, detail="Telegram update is too large")
+
+    body_chunks = []
+    body_size = 0
+    async for chunk in request.stream():
+        body_size += len(chunk)
+        if body_size > max_body_size:
+            raise HTTPException(status_code=413, detail="Telegram update is too large")
+        body_chunks.append(chunk)
+    body = b"".join(body_chunks)
+    try:
+        update = json.loads(body)
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise HTTPException(status_code=400, detail="Invalid Telegram update") from error
+    if not isinstance(update, dict):
+        raise HTTPException(status_code=400, detail="Invalid Telegram update")
+    try:
+        await asyncio.to_thread(process_update, update)
+    except Exception as error:
+        # The update is claimed before any paid operation. A saved reply is
+        # replayed on Telegram retries; an unsaved pending update never repeats
+        # the provider call or wallet debit.
+        logger.exception("Telegram update processing failed")
+        raise HTTPException(
+            status_code=503,
+            detail="Telegram update processing failed; a safe retry may redeliver the saved reply",
+        ) from error
+    return {"ok": True}
+
+
 @app.post("/auth/register")
 def register(request: AccountRequest, http_request: Request):
     enforce_rate_limit(http_request, action="register", limit=5, window_seconds=3600)
@@ -341,7 +413,11 @@ def check_car(
     key = idempotency_key or str(uuid.uuid4())
     if not re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", key):
         raise HTTPException(status_code=400, detail="Некорректный Idempotency-Key")
-    request_id = hashlib.sha256(key.encode("utf-8")).hexdigest()
+    channel = "telegram" if http_request.scope.get("autocheck_channel") == "telegram" else "http"
+    # Preserve the original HTTP idempotency namespace so deployments do not
+    # lose cached results or uncertain reservations created before Telegram.
+    request_identity = f"telegram\x00{key}" if channel == "telegram" else key
+    request_id = hashlib.sha256(request_identity.encode("utf-8")).hexdigest()
     request_payload = json.dumps(
         {"vin": car.vin, "plate": car.plate},
         ensure_ascii=False,
@@ -536,11 +612,50 @@ def check_car_full(
     car: CarRequest,
     http_request: Request,
     account=Depends(current_account),
+    idempotency_key: str | None = None,
+    idempotency_key_header: str | None = Header(default=None, alias="Idempotency-Key"),
 ):
-    enforce_rate_limit(http_request, action="full_report", limit=3, window_seconds=300)
     """Paid full report: call the provider only for an account with a check,
     and debit exactly one check only after a non-empty provider report arrives.
     """
+    if idempotency_key and idempotency_key_header and idempotency_key != idempotency_key_header:
+        raise HTTPException(status_code=400, detail="Заголовок и параметр Idempotency-Key не совпадают")
+    charge_key = idempotency_key_header or idempotency_key or str(uuid.uuid4())
+    if not re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", charge_key):
+        raise HTTPException(status_code=400, detail="Некорректный Idempotency-Key")
+    request_fingerprint = hashlib.sha256(
+        json.dumps(
+            {"vin": car.vin, "plate": car.plate},
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
+    ).hexdigest()
+    # Cached full-report reads are still authenticated data access and must
+    # consume the same per-account request quota as fresh provider operations.
+    enforce_rate_limit(http_request, action="full_report", limit=3, window_seconds=300)
+
+    if idempotency_key_header or idempotency_key:
+        previous_purchase = get_charged_report(
+            account_id=account["account_id"],
+            idempotency_key=charge_key,
+            request_fingerprint=request_fingerprint,
+        )
+        if previous_purchase is not None:
+            if previous_purchase.get("idempotency_conflict"):
+                raise HTTPException(
+                    status_code=409,
+                    detail="Этот Idempotency-Key уже использован для другого автомобиля",
+                )
+            if previous_purchase["report_payload"] is None:
+                raise HTTPException(
+                    status_code=424,
+                    detail="Списание уже зафиксировано, но отчёт требует сверки; повторное списание заблокировано",
+                    headers={"X-AutoCheck-Request-State": "uncertain"},
+                )
+            current_balance = get_wallet_balance(account_id=account["account_id"])
+            return {**previous_purchase["report_payload"], "wallet": current_balance}
+
     balance = get_wallet_balance(account_id=account["account_id"])
     if balance["total_checks"] < 1:
         raise HTTPException(
@@ -548,10 +663,59 @@ def check_car_full(
             detail="Недостаточно проверок на балансе для полного отчёта",
         )
 
+    # Validate provider readiness and input before persisting a claim. A
+    # missing API key/provider must not leave a paid attempt permanently locked.
     try:
         provider = get_provider()
         if provider is None:
             raise ProviderNotConfigured("Источник автомобильных данных не выбран")
+        provider_status = provider.status()
+        if not provider_status.get("ready"):
+            raise ProviderNotConfigured("Источник автомобильных данных не настроен")
+        validator = getattr(provider, "validate_precheck_input", None)
+        if callable(validator):
+            validator(vin=car.vin, plate=car.plate)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    except ProviderNotConfigured as error:
+        raise HTTPException(status_code=502, detail=str(error)) from error
+
+    try:
+        attempt_state = claim_full_report_attempt(
+            account_id=account["account_id"],
+            idempotency_key=charge_key,
+            request_fingerprint=request_fingerprint,
+        )
+    except Exception as error:
+        logger.exception("Could not claim full-report provider attempt")
+        raise HTTPException(
+            status_code=503,
+            detail="Не удалось безопасно зарезервировать запрос; поставщик не вызывался",
+        ) from error
+    if attempt_state == "conflict":
+        raise HTTPException(
+            status_code=409,
+            detail="Этот Idempotency-Key уже использован для другого автомобиля",
+        )
+    if attempt_state == "in_progress":
+        raise HTTPException(
+            status_code=409,
+            detail="Для этого аккаунта уже выполняется полный отчёт; повторите позже с тем же ключом",
+            headers={"Retry-After": "2"},
+        )
+    if attempt_state == "insufficient_balance":
+        raise HTTPException(
+            status_code=402,
+            detail="Недостаточно проверок на балансе для полного отчёта",
+        )
+    if attempt_state == "uncertain":
+        raise HTTPException(
+            status_code=424,
+            detail="Предыдущая попытка могла быть оплачена поставщику; повторный вызов заблокирован, требуется сверка",
+            headers={"X-AutoCheck-Request-State": "uncertain"},
+        )
+
+    try:
         provider_result = provider.get_report(vin=car.vin, plate=car.plate)
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
@@ -580,20 +744,12 @@ def check_car_full(
             detail="Поставщик не вернул содержательные данные отчёта; проверка не списана",
         )
 
-    try:
-        charge = consume_check(
-            account_id=account["account_id"],
-            idempotency_key=str(uuid.uuid4()),
-        )
-    except ValueError as error:
-        raise HTTPException(status_code=402, detail=str(error)) from error
-
     normalized_report = normalize_apipoint_report(
         report_data,
         vin=provider_result.get("vin") or car.vin,
         plate=provider_result.get("plate") or car.plate,
     )
-    return {
+    report_payload = {
         "status": "full",
         "vin": provider_result.get("vin") or car.vin,
         "plate": provider_result.get("plate") or car.plate,
@@ -601,6 +757,30 @@ def check_car_full(
         "provider_price_rub": provider_result.get("price"),
         "report": normalized_report,
         "provider_raw": report_data,
-        "wallet": charge["balance"],
         "message": "Полный отчёт получен. Неопознанные поля сохранены в исходных данных поставщика.",
     }
+    try:
+        charge = consume_check(
+            account_id=account["account_id"],
+            idempotency_key=charge_key,
+            report_payload=report_payload,
+            request_fingerprint=request_fingerprint,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=402, detail=str(error)) from error
+    if charge.get("idempotency_conflict"):
+        raise HTTPException(
+            status_code=409,
+            detail="Этот Idempotency-Key уже использован для другого автомобиля",
+        )
+    complete_full_report_attempt(
+        account_id=account["account_id"],
+        idempotency_key=charge_key,
+    )
+    if charge.get("report_payload") is None:
+        raise HTTPException(
+            status_code=424,
+            detail="Списание уже зафиксировано, но сохранённый отчёт недоступен; повторное списание заблокировано",
+            headers={"X-AutoCheck-Request-State": "uncertain"},
+        )
+    return {**charge["report_payload"], "wallet": charge["balance"]}
