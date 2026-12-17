@@ -95,6 +95,38 @@ def _meaningful(value: Any) -> bool:
     return True
 
 
+def _completed_task_with_report_sections(payload: Any) -> bool:
+    """Recognize completed ApiPoint tasks whose report sections legitimately contain no rows."""
+    if not isinstance(payload, dict):
+        return False
+    task = payload.get("Task") or payload.get("task")
+    if not isinstance(task, dict):
+        return False
+    status = str(task.get("Status", task.get("status", ""))).strip().casefold()
+    if status not in {"1", "completed", "complete", "success", "succeeded"}:
+        return False
+
+    accepted = {
+        _key_token(alias)
+        for aliases in APIPOINT_SECTION_KEYS.values()
+        for alias in aliases
+    }
+
+    def has_valid_section(value: Any) -> bool:
+        if isinstance(value, dict):
+            for key, item in value.items():
+                if _key_token(key) in accepted:
+                    if not (isinstance(item, dict) and item.get("error") is True):
+                        return True
+                if has_valid_section(item):
+                    return True
+        elif isinstance(value, list):
+            return any(has_valid_section(item) for item in value)
+        return False
+
+    return has_valid_section(payload)
+
+
 def has_meaningful_report_data(payload: Any) -> bool:
     """Return whether a provider payload contains report data, not only task metadata/errors."""
     metadata_keys = {
@@ -110,6 +142,8 @@ def has_meaningful_report_data(payload: Any) -> bool:
     if isinstance(payload, dict):
         if payload.get("error") is True or payload.get("Error") is True:
             return False
+        if _completed_task_with_report_sections(payload):
+            return True
         return any(
             has_meaningful_report_data(value)
             for key, value in payload.items()
