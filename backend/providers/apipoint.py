@@ -104,6 +104,8 @@ class ApiPointProvider(VehicleReportProvider):
                 raw = b"".join(chunks).decode("utf-8")
         except HTTPError as error:
             raise ProviderError(f"ApiPoint вернул HTTP {error.code}") from error
+        except UnicodeDecodeError as error:
+            raise ProviderError("ApiPoint вернул ответ в некорректной кодировке") from error
         except (URLError, TimeoutError, OSError) as error:
             raise ProviderError("Превышено время ожидания ответа ApiPoint") from error
         try:
