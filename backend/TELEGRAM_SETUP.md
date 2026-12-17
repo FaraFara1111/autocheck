@@ -35,3 +35,13 @@ Set `AUTOCHECK_TELEGRAM_ENABLED=false` to stop accepting new bot commands immedi
 5. Test short reports only with an explicitly approved test VIN/provider budget. Test full reports only with a funded test account and explicit approval because they consume a check.
 
 Webhook delivery uses the persistent update ledger; keep the configured database path stable across restarts.
+
+
+## Full-report retention
+
+The backend keeps the complete provider response with the wallet charge for
+safe retry/recovery. Raw full-report payloads are cleared after 30 days by
+default; the wallet charge ledger remains for accounting. Set
+`AUTOCHECK_FULL_REPORT_RETENTION_DAYS` to a value from 1 to 3650 to change
+the retention window. After expiry, the same purchase remains marked as
+charged, but its report cannot be replayed and requires support/reconciliation.
