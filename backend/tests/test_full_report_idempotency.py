@@ -661,6 +661,23 @@ class FullReportIdempotencyTests(unittest.TestCase):
         self.assertEqual(self.provider.calls, 1)
         self.assertEqual(self._balance(), 2)
 
+    def test_keyless_legacy_purchase_can_retry_after_terminal_provider_failure(self):
+        failed_provider = self._provider(error=ProviderError("supplier unavailable"))
+        recovered_provider = self._provider()
+        with patch.object(
+            main,
+            "get_provider",
+            side_effect=[failed_provider, recovered_provider],
+        ):
+            first = self._request(None)
+            retry = self._request(None)
+
+        self.assertEqual(first["status_code"], 502)
+        self.assertEqual(retry["status_code"], 200)
+        self.assertEqual(failed_provider.calls, 1)
+        self.assertEqual(recovered_provider.calls, 1)
+        self.assertEqual(self._balance(), 2)
+
     def test_malformed_idempotency_key_is_rejected(self):
         malformed = self._request("not a valid key")
         self.assertEqual(malformed["status_code"], 400)
