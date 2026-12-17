@@ -258,5 +258,8 @@ def normalize_apipoint_report(
     return {
         "vehicle": vehicle,
         "sections": sections,
+        # Keep the exact supplier payload: the published schema does not cover
+        # every full-report section, so normalization must never silently drop it.
+        "provider_raw": payload,
         "generated_at": datetime.now(timezone.utc).isoformat(),
     }
