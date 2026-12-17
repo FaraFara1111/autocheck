@@ -143,6 +143,17 @@ class FullReportIdempotencyTests(unittest.TestCase):
         self.assertEqual(self.provider.calls, 1)
         self.assertEqual(self._balance(), 3)
 
+    def test_lost_lease_failure_is_not_reported_as_terminal(self):
+        self.provider = self._provider(error=ProviderError("late supplier failure"))
+        with patch.object(main, "get_provider", return_value=self.provider), patch.object(
+            main, "fail_report_request", return_value={"status": "processing"}
+        ):
+            result = self._request("lease-lost-failure")
+
+        self.assertEqual(result["status_code"], 409)
+        self.assertNotIn("X-AutoCheck-Idempotency-Terminal", result["headers"])
+        self.assertEqual(self._balance(), 3)
+
     def test_incomplete_report_is_persisted_and_never_charged(self):
         self.provider = self._provider(report={"Task": {"Status": 1}})
         with patch.object(main, "get_provider", return_value=self.provider):
