@@ -50,7 +50,7 @@ try:
     )
     from .providers import get_provider, get_provider_status
     from .providers.base import ProviderError, ProviderNotConfigured
-    from .wallet_charges import consume_check
+    from .wallet_charges import consume_check, reserve_check
     from .vin_decoder import decode_vin_with_nhtsa
     from .auth import (
         is_admin_account,
@@ -100,7 +100,7 @@ except ImportError:
     )
     from providers import get_provider, get_provider_status
     from providers.base import ProviderError, ProviderNotConfigured
-    from wallet_charges import consume_check
+    from wallet_charges import consume_check, reserve_check
     from vin_decoder import decode_vin_with_nhtsa
     from auth import (
         is_admin_account,
@@ -716,10 +716,13 @@ def check_car_full(
             headers={"X-AutoCheck-Idempotency-Terminal": "true"},
         )
 
-    balance = get_wallet_balance(account_id=account_id)
-    if balance["total_checks"] < 1:
-        # No supplier call or debit has happened. Release only this processing
-        # claim so the same stable key can be retried after a top-up.
+    try:
+        # Reserve a wallet check atomically before any billable supplier call.
+        # Same-key retries reuse their hold; distinct keys cannot reserve the
+        # same final check. The hold is finalized on success or refunded on a
+        # terminal provider/validation failure.
+        reserve_check(account_id=account_id, idempotency_key=request_key)
+    except ValueError:
         release_outcome = release_report_request(
             account_id=account_id,
             idempotency_key=request_key,
@@ -734,8 +737,6 @@ def check_car_full(
                 headers={"X-AutoCheck-Idempotency-Terminal": "true"},
             )
         if release_outcome.get("status") != "released":
-            # Another worker may have acquired or completed this claim between
-            # the balance read and release. Never return a stale 402 in that case.
             raise HTTPException(
                 status_code=409,
                 detail="Состояние покупки изменилось; повторите запрос с тем же ключом",
