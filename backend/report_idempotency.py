@@ -228,7 +228,7 @@ def fail_report_request(
     owner_token: str,
     error_status: int,
     error_detail: str,
-) -> None:
+) -> dict[str, Any]:
     """Persist a terminal failure without changing the wallet."""
     initialize_wallet_storage()
     now = datetime.now(timezone.utc).isoformat()
