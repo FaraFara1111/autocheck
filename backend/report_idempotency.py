@@ -234,7 +234,7 @@ def fail_report_request(
     now = datetime.now(timezone.utc).isoformat()
     with _connect() as db:
         _ensure_storage(db)
-        db.execute(
+        cursor = db.execute(
             """
             UPDATE full_report_requests
             SET status = 'failed', owner_token = NULL, lease_expires_at = NULL,
@@ -251,3 +251,23 @@ def fail_report_request(
                 owner_token,
             ),
         )
+        if cursor.rowcount == 1:
+            db.commit()
+            return {"status": "failed"}
+
+        # The lease may have moved to another worker. Never report a terminal
+        # failure unless this owner actually stored it.
+        row = db.execute(
+            """
+            SELECT status, response_json
+            FROM full_report_requests
+            WHERE account_id = ? AND idempotency_key = ?
+            """,
+            (account_id, idempotency_key),
+        ).fetchone()
+        db.commit()
+    if row is None:
+        return {"status": "missing"}
+    if row["status"] == "completed":
+        return {"status": "completed", "response": json.loads(row["response_json"])}
+    return {"status": row["status"]}
