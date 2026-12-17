@@ -20,16 +20,41 @@ class FullReportAction extends StatefulWidget {
 
 class _FullReportActionState extends State<FullReportAction> {
   bool _loading = false;
+  bool _hasReport = false;
 
-  Future<void> _requestReport() async {
+  Future<void> _requestReport({bool forceRefresh = false}) async {
     if (_loading) return;
+    if (forceRefresh) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Обновить полный отчёт?'),
+          content: const Text(
+            'Будет выполнена новая проверка автомобиля и списана одна проверка с баланса.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Отмена'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Обновить за 1 проверку'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+    }
     setState(() => _loading = true);
     try {
       final result = await AuthApi.fullReport(
         vin: widget.vin.isEmpty ? null : widget.vin,
         plate: widget.plate.isEmpty ? null : widget.plate,
+        forceRefresh: forceRefresh,
       );
       if (!mounted) return;
+      setState(() => _hasReport = true);
       final report = result['report'];
       await showDialog<void>(
         context: context,
@@ -112,9 +137,17 @@ class _FullReportActionState extends State<FullReportAction> {
                   : const Icon(Icons.description),
               label: Text(_loading ? 'Формируем отчёт…' : 'Получить полный отчёт'),
             ),
+            if (_hasReport) ...[
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: _loading ? null : () => _requestReport(forceRefresh: true),
+                icon: const Icon(Icons.refresh),
+                label: const Text('Заказать обновлённый отчёт'),
+              ),
+            ],
             const SizedBox(height: 6),
             const Text(
-              'Списание одной проверки происходит только после получения непустого отчёта. Вызов ApiPoint платный для владельца сервиса.',
+              'Повторное открытие уже полученного отчёта не списывает проверку. Обновление — отдельная покупка за 1 проверку. Списание происходит только после получения непустого отчёта. Вызов ApiPoint платный для владельца сервиса.',
               textAlign: TextAlign.center,
               style: TextStyle(color: Colors.white60, fontSize: 11),
             ),

@@ -48,6 +48,7 @@ class AuthApi {
   static Future<Map<String, dynamic>> fullReport({
     String? vin,
     String? plate,
+    bool forceRefresh = false,
   }) async {
     final token = await readToken();
     if (token == null || token.isEmpty) {
@@ -65,7 +66,8 @@ class AuthApi {
       throw const AuthException('Сессия изменилась. Повторите запрос после входа в аккаунт');
     }
     await _storage.write(key: _accountIdKey, value: accountId);
-    final requestIdentity = _fullReportRequestIdentity(accountId, vin, plate);
+    final requestIdentity = _fullReportRequestIdentity(accountId, vin, plate) +
+        (forceRefresh ? '|refresh' : '|replay');
     final existingRequest = _fullReportRequests[requestIdentity];
     if (existingRequest != null) return existingRequest;
 
@@ -74,6 +76,7 @@ class AuthApi {
       accountId: accountId,
       vin: vin,
       plate: plate,
+      forceRefresh: forceRefresh,
     );
     _fullReportRequests[requestIdentity] = request;
     try {
@@ -90,6 +93,7 @@ class AuthApi {
     required String accountId,
     String? vin,
     String? plate,
+    bool forceRefresh = false,
   }) async {
     // The backend owns the active key slot. Its SQLite transaction guarantees
     // that every browser tab for this account/vehicle receives the same key.
@@ -97,7 +101,11 @@ class AuthApi {
       'POST',
       '/check-car/full/prepare',
       token: token,
-      body: {'vin': vin, 'plate': plate},
+      body: {
+        'vin': vin,
+        'plate': plate,
+        'force_refresh': forceRefresh,
+      },
     );
     final idempotencyKey = prepared['idempotency_key']?.toString();
     if (idempotencyKey == null || idempotencyKey.isEmpty) {

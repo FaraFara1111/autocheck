@@ -59,6 +59,36 @@ def _ensure_storage(db) -> None:
         """
     )
 
+def _ensure_purchase_slot_storage(db) -> None:
+    db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS full_report_purchase_slots (
+            account_id TEXT NOT NULL,
+            request_hash TEXT NOT NULL,
+            idempotency_key TEXT NOT NULL,
+            pending_refresh_key TEXT,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (account_id, request_hash)
+        )
+        """
+    )
+    columns = {row["name"] for row in db.execute("PRAGMA table_info(full_report_purchase_slots)")}
+    if "pending_refresh_key" not in columns:
+        try:
+            db.execute("ALTER TABLE full_report_purchase_slots ADD COLUMN pending_refresh_key TEXT")
+        except Exception:
+            # Multiple workers may initialize this migration simultaneously.
+            # Ignore only the race where another worker added the column first.
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(full_report_purchase_slots)")}
+            if "pending_refresh_key" not in columns:
+                raise
+    db.execute(
+        """
+        CREATE INDEX IF NOT EXISTS idx_full_report_purchase_slots_account_key
+        ON full_report_purchase_slots(account_id, idempotency_key)
+        """
+    )
+
 
 def report_request_hash(*, vin: str | None, plate: str | None) -> str:
     """Return the canonical request fingerprint shared by key preparation and execution."""
@@ -83,36 +113,38 @@ def prepare_report_idempotency_key(
     *,
     account_id: str,
     request_hash: str,
+    force_refresh: bool = False,
 ) -> str:
-    """Atomically return the active purchase key for this account and vehicle."""
+    """Return the safe replay key, or rotate it for an explicit fresh purchase.
+
+    A completed purchase remains replayable until the user explicitly requests
+    a refresh. Once its payload expires, a new key is issued automatically;
+    the old completed row remains as a non-billable audit/idempotency tombstone.
+    """
     if not account_id or len(account_id) > 128:
         raise ValueError("Некорректный идентификатор аккаунта")
     initialize_wallet_storage()
     now = datetime.now(timezone.utc).isoformat()
     with _connect() as db:
         _ensure_storage(db)
-        db.execute(
-            """
-            CREATE TABLE IF NOT EXISTS full_report_purchase_slots (
-                account_id TEXT NOT NULL,
-                request_hash TEXT NOT NULL,
-                idempotency_key TEXT NOT NULL,
-                updated_at TEXT NOT NULL,
-                PRIMARY KEY (account_id, request_hash)
-            )
-            """
-        )
-        db.execute(
-            """
-            CREATE INDEX IF NOT EXISTS idx_full_report_purchase_slots_account_key
-            ON full_report_purchase_slots(account_id, idempotency_key)
-            """
-        )
+        _ensure_purchase_slot_storage(db)
         db.execute("BEGIN IMMEDIATE")
-        # Reclaim abandoned preparation slots and old failed attempts. Neither
-        # can represent a successful debit; completed tombstones remain forever
-        # so an old successful key can never become a second purchase.
+        # Reclaim abandoned preparation slots and old failed attempts. Completed
+        # request rows are retained as non-billable tombstones even when their
+        # active vehicle slot is rotated for an explicit refresh.
         retention_cutoff = (datetime.now(timezone.utc) - timedelta(days=90)).isoformat()
+        # Expire bulky payloads before resolving the active slot. This lets the
+        # first request after the retention window receive a fresh key directly,
+        # rather than failing once with HTTP 410 before a later retry can rotate.
+        db.execute(
+            """
+            UPDATE full_report_requests
+            SET response_json = NULL, updated_at = ?
+            WHERE status = 'completed' AND response_json IS NOT NULL
+              AND updated_at < ?
+            """,
+            (now, retention_cutoff),
+        )
         db.execute(
             """
             DELETE FROM full_report_purchase_slots
@@ -140,35 +172,117 @@ def prepare_report_idempotency_key(
         )
         row = db.execute(
             """
-            SELECT idempotency_key FROM full_report_purchase_slots
+            SELECT idempotency_key, pending_refresh_key FROM full_report_purchase_slots
             WHERE account_id = ? AND request_hash = ?
             """,
             (account_id, request_hash),
         ).fetchone()
         if row is not None:
             existing_key = row["idempotency_key"]
+            pending_refresh_key = row["pending_refresh_key"]
+            if pending_refresh_key:
+                pending_request = db.execute(
+                    """
+                    SELECT status FROM full_report_requests
+                    WHERE account_id = ? AND idempotency_key = ?
+                    """,
+                    (account_id, pending_refresh_key),
+                ).fetchone()
+                pending_status = pending_request["status"] if pending_request else None
+                if pending_status == "completed":
+                    # A completed pending request should become the active
+                    # replay target; completion normally performs this atomically.
+                    db.execute(
+                        """
+                        UPDATE full_report_purchase_slots
+                        SET idempotency_key = ?, pending_refresh_key = NULL, updated_at = ?
+                        WHERE account_id = ? AND request_hash = ? AND pending_refresh_key = ?
+                        """,
+                        (pending_refresh_key, now, account_id, request_hash, pending_refresh_key),
+                    )
+                    db.commit()
+                    return pending_refresh_key
+                if pending_status == "failed":
+                    # A failed refresh never replaces the previous paid report.
+                    db.execute(
+                        """
+                        UPDATE full_report_purchase_slots
+                        SET pending_refresh_key = NULL, updated_at = ?
+                        WHERE account_id = ? AND request_hash = ? AND pending_refresh_key = ?
+                        """,
+                        (now, account_id, request_hash, pending_refresh_key),
+                    )
+                    pending_refresh_key = None
+                elif force_refresh:
+                    # Reuse a prepared/in-flight refresh. Ordinary prepares
+                    # continue replaying the old paid report.
+                    db.commit()
+                    return pending_refresh_key
             previous_request = db.execute(
                 """
-                SELECT status FROM full_report_requests
+                SELECT status, response_json FROM full_report_requests
                 WHERE account_id = ? AND idempotency_key = ?
                 """,
                 (account_id, existing_key),
             ).fetchone()
-            if previous_request is None or previous_request["status"] != "failed":
-                # Preserve processing and completed slots for safe replay. A
-                # terminal failure, however, must not permanently block a
-                # legacy keyless client that cannot acknowledge/rotate keys.
+            if previous_request is None or previous_request["status"] not in {"failed", "completed"}:
+                # Missing/processing requests must keep their key: rotating
+                # here could create a second provider call while one is active.
                 db.commit()
                 return existing_key
-            replacement_key = uuid.uuid4().hex
-            db.execute(
-                """
-                UPDATE full_report_purchase_slots
-                SET idempotency_key = ?, updated_at = ?
-                WHERE account_id = ? AND request_hash = ? AND idempotency_key = ?
-                """,
-                (replacement_key, now, account_id, request_hash, existing_key),
+            rotate_completed = (
+                previous_request["status"] == "completed"
+                and (force_refresh or previous_request["response_json"] is None)
             )
+            if previous_request["status"] == "completed" and not rotate_completed:
+                db.commit()
+                return existing_key
+            if (
+                previous_request["status"] == "completed"
+                and previous_request["response_json"] is None
+                and pending_refresh_key
+            ):
+                # If the old payload has expired, a previously confirmed
+                # pending refresh is now the only usable result path.
+                db.commit()
+                return pending_refresh_key
+
+            # A fresh billable purchase requires an available check. Check this
+            # before changing the active slot, so a 402 never strands the user.
+            balance = db.execute(
+                """
+                SELECT COALESCE(paid_checks, 0) + COALESCE(gift_checks, 0) AS total_checks
+                FROM wallets WHERE account_id = ?
+                """,
+                (account_id,),
+            ).fetchone()
+            if balance is None or balance["total_checks"] < 1:
+                db.rollback()
+                raise InsufficientWalletBalanceError(
+                    "Недостаточно проверок на балансе для подготовки полного отчёта"
+                )
+            replacement_key = uuid.uuid4().hex
+            if force_refresh and previous_request["status"] == "completed":
+                # Keep the paid report as the active replay target until the
+                # caller actually claims the new key. This prevents a normal
+                # concurrent prepare from accidentally starting the refresh.
+                db.execute(
+                    """
+                    UPDATE full_report_purchase_slots
+                    SET pending_refresh_key = ?, updated_at = ?
+                    WHERE account_id = ? AND request_hash = ? AND idempotency_key = ?
+                    """,
+                    (replacement_key, now, account_id, request_hash, existing_key),
+                )
+            else:
+                db.execute(
+                    """
+                    UPDATE full_report_purchase_slots
+                    SET idempotency_key = ?, pending_refresh_key = NULL, updated_at = ?
+                    WHERE account_id = ? AND request_hash = ? AND idempotency_key = ?
+                    """,
+                    (replacement_key, now, account_id, request_hash, existing_key),
+                )
             db.commit()
             return replacement_key
 
@@ -226,17 +340,7 @@ def acknowledge_report_idempotency_key(
     initialize_wallet_storage()
     with _connect() as db:
         _ensure_storage(db)
-        db.execute(
-            """
-            CREATE TABLE IF NOT EXISTS full_report_purchase_slots (
-                account_id TEXT NOT NULL,
-                request_hash TEXT NOT NULL,
-                idempotency_key TEXT NOT NULL,
-                updated_at TEXT NOT NULL,
-                PRIMARY KEY (account_id, request_hash)
-            )
-            """
-        )
+        _ensure_purchase_slot_storage(db)
         db.execute("BEGIN IMMEDIATE")
         request = db.execute(
             """
@@ -283,6 +387,7 @@ def claim_report_request(
 
     with _connect() as db:
         _ensure_storage(db)
+        _ensure_purchase_slot_storage(db)
         db.execute("BEGIN IMMEDIATE")
         # Keep the idempotency tombstone indefinitely, but discard bulky
         # report payloads after 90 days. An expired key must never be treated
@@ -445,6 +550,7 @@ def complete_report_request(
 
     with _connect() as db:
         _ensure_storage(db)
+        _ensure_purchase_slot_storage(db)
         _create_charge_storage(db)
         db.execute("BEGIN IMMEDIATE")
         row = db.execute(
@@ -500,6 +606,16 @@ def complete_report_request(
             WHERE account_id = ? AND idempotency_key = ? AND owner_token = ?
             """,
             (response_json, now, account_id, idempotency_key, owner_token),
+        )
+        # Promote a pending refresh only after the provider result is valid and
+        # the wallet debit plus completed response have committed together.
+        db.execute(
+            """
+            UPDATE full_report_purchase_slots
+            SET idempotency_key = ?, pending_refresh_key = NULL, updated_at = ?
+            WHERE account_id = ? AND pending_refresh_key = ?
+            """,
+            (idempotency_key, now, account_id, idempotency_key),
         )
         db.commit()
     return {"status": "completed", "response": response}
