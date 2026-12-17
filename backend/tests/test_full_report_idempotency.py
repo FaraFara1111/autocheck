@@ -131,58 +131,129 @@ class FullReportIdempotencyTests(unittest.TestCase):
             key,
         )
 
-    def test_stale_acknowledgement_cannot_delete_new_purchase_key(self):
+    def test_acknowledgement_keeps_successful_purchase_key_for_safe_replay(self):
         request_hash = report_request_hash(vin=VIN, plate=None)
-        first_key = prepare_report_idempotency_key(
+        key = prepare_report_idempotency_key(
             account_id=ACCOUNT["account_id"],
             request_hash=request_hash,
         )
-        first_claim = claim_report_request(
+        claim = claim_report_request(
             account_id=ACCOUNT["account_id"],
-            idempotency_key=first_key,
+            idempotency_key=key,
             request_hash=request_hash,
         )
         completed = complete_report_request(
             account_id=ACCOUNT["account_id"],
-            idempotency_key=first_key,
-            owner_token=first_claim["owner_token"],
+            idempotency_key=key,
+            owner_token=claim["owner_token"],
             response={"status": "full", "report": {"ok": True}},
         )
         self.assertEqual(completed["status"], "completed")
         self.assertTrue(acknowledge_report_idempotency_key(
             account_id=ACCOUNT["account_id"],
             request_hash=request_hash,
-            idempotency_key=first_key,
-        ))
-
-        second_key = prepare_report_idempotency_key(
-            account_id=ACCOUNT["account_id"],
-            request_hash=request_hash,
-        )
-        self.assertNotEqual(first_key, second_key)
-        second_claim = claim_report_request(
-            account_id=ACCOUNT["account_id"],
-            idempotency_key=second_key,
-            request_hash=request_hash,
-        )
-        complete_report_request(
-            account_id=ACCOUNT["account_id"],
-            idempotency_key=second_key,
-            owner_token=second_claim["owner_token"],
-            response={"status": "full", "report": {"ok": True}},
-        )
-        self.assertFalse(acknowledge_report_idempotency_key(
-            account_id=ACCOUNT["account_id"],
-            request_hash=request_hash,
-            idempotency_key=first_key,
+            idempotency_key=key,
         ))
         self.assertEqual(
             prepare_report_idempotency_key(
                 account_id=ACCOUNT["account_id"],
                 request_hash=request_hash,
             ),
-            second_key,
+            key,
         )
+        replay = claim_report_request(
+            account_id=ACCOUNT["account_id"],
+            idempotency_key=key,
+            request_hash=request_hash,
+        )
+        self.assertEqual(replay["status"], "completed")
+        self.assertEqual(replay["response"], completed["response"])
+        self.assertEqual(self._balance(), 2)
+
+    def test_acknowledgement_releases_failed_purchase_key(self):
+        request_hash = report_request_hash(vin=VIN, plate=None)
+        key = prepare_report_idempotency_key(
+            account_id=ACCOUNT["account_id"],
+            request_hash=request_hash,
+        )
+        claim = claim_report_request(
+            account_id=ACCOUNT["account_id"],
+            idempotency_key=key,
+            request_hash=request_hash,
+        )
+        from backend.report_idempotency import fail_report_request
+        fail_report_request(
+            account_id=ACCOUNT["account_id"],
+            idempotency_key=key,
+            owner_token=claim["owner_token"],
+            error_status=502,
+            error_detail="provider unavailable",
+        )
+        self.assertTrue(acknowledge_report_idempotency_key(
+            account_id=ACCOUNT["account_id"],
+            request_hash=request_hash,
+            idempotency_key=key,
+        ))
+        replacement = prepare_report_idempotency_key(
+            account_id=ACCOUNT["account_id"],
+            request_hash=request_hash,
+        )
+        self.assertNotEqual(key, replacement)
+        self.assertEqual(self._balance(), 3)
+
+    def test_expired_completed_payload_keeps_non_billable_tombstone(self):
+        request_hash = report_request_hash(vin=VIN, plate=None)
+        claim = claim_report_request(
+            account_id=ACCOUNT["account_id"],
+            idempotency_key="expired-report",
+            request_hash=request_hash,
+        )
+        complete_report_request(
+            account_id=ACCOUNT["account_id"],
+            idempotency_key="expired-report",
+            owner_token=claim["owner_token"],
+            response={"status": "full", "report": {"ok": True}},
+        )
+        with wallet._connect() as db:
+            db.execute(
+                """
+                UPDATE full_report_requests
+                SET updated_at = '2020-01-01T00:00:00+00:00'
+                WHERE account_id = ? AND idempotency_key = ?
+                """,
+                (ACCOUNT["account_id"], "expired-report"),
+            )
+        replay = claim_report_request(
+            account_id=ACCOUNT["account_id"],
+            idempotency_key="expired-report",
+            request_hash=request_hash,
+        )
+        self.assertEqual(replay["status"], "expired")
+        self.assertEqual(self._balance(), 2)
+
+    def test_zero_balance_is_retryable_after_top_up_without_provider_call(self):
+        with wallet._connect() as db:
+            db.execute(
+                "UPDATE wallets SET paid_checks = 0 WHERE account_id = ?",
+                (ACCOUNT["account_id"],),
+            )
+        with patch.object(main, "get_provider", return_value=self.provider):
+            no_balance = self._request("retry-after-top-up")
+            self.assertEqual(no_balance["status_code"], 402)
+            self.assertNotIn(
+                "X-AutoCheck-Idempotency-Terminal",
+                no_balance["headers"],
+            )
+            self.assertEqual(self.provider.calls, 0)
+            with wallet._connect() as db:
+                db.execute(
+                    "UPDATE wallets SET paid_checks = 1 WHERE account_id = ?",
+                    (ACCOUNT["account_id"],),
+                )
+            retried = self._request("retry-after-top-up")
+        self.assertEqual(retried["status_code"], 200)
+        self.assertEqual(self.provider.calls, 1)
+        self.assertEqual(self._balance(), 0)
 
     def test_same_key_replays_saved_result_without_second_provider_call_or_charge(self):
         with patch.object(main, "get_provider", return_value=self.provider):
