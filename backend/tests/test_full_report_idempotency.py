@@ -181,7 +181,6 @@ class FullReportIdempotencyTests(unittest.TestCase):
             idempotency_key=key,
             request_hash=request_hash,
         )
-        from backend.report_idempotency import fail_report_request
         fail_report_request(
             account_id=ACCOUNT["account_id"],
             idempotency_key=key,
