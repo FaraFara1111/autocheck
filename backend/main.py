@@ -32,7 +32,17 @@ try:
         reserve_provider_spend,
         settle_provider_spend,
     )
-    from .report import build_empty_report, normalize_apipoint_report
+    from .report import (
+        build_empty_report,
+        has_meaningful_report_data,
+        normalize_apipoint_report,
+    )
+    from .report_idempotency import (
+        claim_report_request,
+        complete_report_request,
+        fail_report_request,
+        validate_idempotency_key,
+    )
     from .providers import get_provider, get_provider_status
     from .providers.base import ProviderError, ProviderNotConfigured
     from .wallet_charges import consume_check
@@ -67,7 +77,17 @@ except ImportError:
         reserve_provider_spend,
         settle_provider_spend,
     )
-    from report import build_empty_report, normalize_apipoint_report
+    from report import (
+        build_empty_report,
+        has_meaningful_report_data,
+        normalize_apipoint_report,
+    )
+    from report_idempotency import (
+        claim_report_request,
+        complete_report_request,
+        fail_report_request,
+        validate_idempotency_key,
+    )
     from providers import get_provider, get_provider_status
     from providers.base import ProviderError, ProviderNotConfigured
     from wallet_charges import consume_check
@@ -103,6 +123,7 @@ app.add_middleware(
     allow_credentials=False,
     allow_methods=["GET", "POST"],
     allow_headers=["Authorization", "Content-Type", "Idempotency-Key"],
+    expose_headers=["X-AutoCheck-Idempotency-Terminal"],
 )
 
 bearer_scheme = HTTPBearer(auto_error=False)
