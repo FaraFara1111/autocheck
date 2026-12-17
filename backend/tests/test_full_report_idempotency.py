@@ -521,14 +521,12 @@ class FullReportIdempotencyTests(unittest.TestCase):
         self.assertEqual(first["status"], "claimed")
         self.assertEqual(second["status"], "claimed")
 
-    def test_legacy_client_without_key_remains_compatible(self):
-        # Older installed apps did not send Idempotency-Key. Keep them working;
-        # new clients always send a stable key and get durable replay protection.
-        with patch.object(main, "get_provider", return_value=self.provider):
-            response = self._request(None)
-        self.assertEqual(response["status_code"], 200)
-        self.assertEqual(self.provider.calls, 1)
-        self.assertEqual(self._balance(), 2)
+    def test_keyless_full_report_request_is_rejected(self):
+        # A keyless request cannot be retried safely after a lost response.
+        response = self._request(None)
+        self.assertEqual(response["status_code"], 400)
+        self.assertEqual(self.provider.calls, 0)
+        self.assertEqual(self._balance(), 3)
 
     def test_malformed_idempotency_key_is_rejected(self):
         malformed = self._request("not a valid key")
