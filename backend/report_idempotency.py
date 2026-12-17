@@ -21,6 +21,11 @@ MAX_ACCOUNT_PURCHASE_RECORDS = 5_000
 MAX_GLOBAL_PURCHASE_RECORDS = 100_000
 
 
+class InsufficientWalletBalanceError(ValueError):
+    """Raised when a new purchase slot is requested without available checks."""
+
+
+
 def validate_idempotency_key(key: str | None) -> str:
     if key is None or not IDEMPOTENCY_KEY_PATTERN.fullmatch(key):
         raise ValueError("Требуется корректный заголовок Idempotency-Key длиной до 128 символов")
@@ -100,6 +105,23 @@ def prepare_report_idempotency_key(
         if row is not None:
             db.commit()
             return row["idempotency_key"]
+
+        # Do not let accounts without checks create durable purchase slots.
+        # Existing slots are returned above even at zero balance so a
+        # previously paid report can always be replayed safely.
+        balance = db.execute(
+            """
+            SELECT COALESCE(paid_checks, 0) + COALESCE(gift_checks, 0) AS total_checks
+            FROM wallets WHERE account_id = ?
+            """,
+            (account_id,),
+        ).fetchone()
+        if balance is None or balance["total_checks"] < 1:
+            db.rollback()
+            raise InsufficientWalletBalanceError(
+                "Недостаточно проверок на балансе для подготовки полного отчёта"
+            )
+
         account_slots = db.execute(
             "SELECT COUNT(*) AS count FROM full_report_purchase_slots WHERE account_id = ?",
             (account_id,),
