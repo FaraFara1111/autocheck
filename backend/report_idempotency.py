@@ -10,10 +10,10 @@ from typing import Any
 
 try:
     from .wallet import _connect, initialize_wallet_storage
-    from .wallet_charges import _consume_check_in_transaction, _create_charge_storage, _settle_check_reservation_in_transaction, _release_check_reservation_in_transaction
+    from .wallet_charges import _consume_check_in_transaction, _create_charge_storage, _settle_check_reservation_in_transaction, _release_check_reservation_in_transaction, _create_reservation_storage
 except ImportError:
     from wallet import _connect, initialize_wallet_storage
-    from wallet_charges import _consume_check_in_transaction, _create_charge_storage, _settle_check_reservation_in_transaction, _release_check_reservation_in_transaction
+    from wallet_charges import _consume_check_in_transaction, _create_charge_storage, _settle_check_reservation_in_transaction, _release_check_reservation_in_transaction, _create_reservation_storage
 
 IDEMPOTENCY_KEY_PATTERN = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 PROCESSING_LEASE = timedelta(minutes=15)
@@ -284,6 +284,7 @@ def claim_report_request(
     with _connect() as db:
         _ensure_storage(db)
         db.execute("BEGIN IMMEDIATE")
+        _create_reservation_storage(db)
         # Recover holds left behind by a worker that died after reserving a
         # check. An expired lease means a retry is already allowed to take
         # ownership; under this write lock no live owner can still complete
