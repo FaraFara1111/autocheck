@@ -24,7 +24,10 @@ class ApiPointProvider(VehicleReportProvider):
 
     def __init__(self) -> None:
         self.api_key = os.getenv("APIPOINT_API_KEY", "").strip()
-        self.timeout = max(5, int(os.getenv("APIPOINT_TIMEOUT_SECONDS", "30")))
+        # The full-report wallet lease is 15 minutes. Bound each network
+        # operation so create + polling + final result retrieval cannot outlive
+        # that lease, even when an operator supplies an excessive timeout.
+        self.timeout = min(60, max(5, int(os.getenv("APIPOINT_TIMEOUT_SECONDS", "30"))))
         self.max_wait_seconds = max(30, min(600, int(os.getenv("APIPOINT_REPORT_MAX_WAIT_SECONDS", "300"))))
         self.poll_interval_seconds = max(5, min(30, int(os.getenv("APIPOINT_POLL_INTERVAL_SECONDS", "10"))))
 
