@@ -123,8 +123,8 @@ class AuthApi {
         '_autocheck_plate': plate,
       };
     } on AuthException catch (error) {
-      // Release a durably stored terminal result. If this acknowledgement is
-      // lost, the next prepare returns the same key and this release is retried.
+      // Acknowledge a durably stored terminal result. Successful keys remain
+      // active for replay; failed requests can release their key for retry.
       if (error.terminalFailure) {
         try {
           await acknowledgeFullReport(
