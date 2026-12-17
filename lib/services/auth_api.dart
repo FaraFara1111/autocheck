@@ -45,8 +45,15 @@ class AuthApi {
     return _storage.read(key: _accountIdKey);
   }
 
-  static Future<void> saveToken(String token) =>
-      _storage.write(key: _tokenKey, value: token);
+  static Future<void> saveToken(String token) async {
+    final session = await _readStoredSession();
+    if (session != null) {
+      session['access_token'] = token;
+      await _storage.write(key: _sessionKey, value: jsonEncode(session));
+    } else {
+      await _storage.write(key: _tokenKey, value: token);
+    }
+  }
 
   static Future<void> clearToken() async {
     // Remove legacy fallback keys before the canonical session so an
