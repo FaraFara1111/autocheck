@@ -213,7 +213,14 @@ class _AdminScreenState extends State<AdminScreen> {
                           return Card(
                             child: ListTile(
                               title: Text(user['email']?.toString() ?? 'Без почты'),
-                              subtitle: Text('Куплено: ${user['paid_checks'] ?? 0} • Подарено: ${user['gift_checks'] ?? 0} • Всего: $total'),
+                              subtitle: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text('Куплено: ${user['paid_checks'] ?? 0} • Подарено: ${user['gift_checks'] ?? 0} • Всего: $total'),
+                                  if ((user['account_id']?.toString() ?? '').isNotEmpty)
+                                    SelectableText('ID: ${user['account_id']}'),
+                                ],
+                              ),
                               trailing: IconButton(
                                 tooltip: 'Изменить баланс',
                                 icon: const Icon(Icons.edit),
