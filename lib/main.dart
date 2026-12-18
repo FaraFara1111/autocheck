@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'services/autocheck_api.dart';
 import 'services/auth_api.dart';
 import 'screens/sale_contract_screen.dart';
 import 'screens/vehicle_history_screen.dart';
@@ -582,28 +581,12 @@ class _HomeScreenState extends State<HomeScreen> {
       return;
     }
 
-    setState(() => _isChecking = true);
-    try {
-      final result = await AutoCheckApi.checkCar(
-        vin: vin.isEmpty ? null : vin,
-        plate: plate.isEmpty ? null : plate,
-      );
-      await VehicleStore.saveCheck(vin: vin, plate: plate, result: result);
-      if (!mounted) return;
-      await Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (_) => ReportScreen(plate: plate, vin: vin, result: result),
-        ),
-      );
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Не удалось выполнить проверку: $e')),
-      );
-    } finally {
-      if (mounted) setState(() => _isChecking = false);
-    }
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => FullReportOnlyScreen(vin: vin, plate: plate),
+      ),
+    );
   }
 
   void _openPackages() {
@@ -753,7 +736,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   icon: _isChecking
                       ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
                       : const Icon(Icons.search),
-                  label: Text(_isChecking ? 'Проверяем...' : 'Проверить автомобиль', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                  label: Text(_isChecking ? 'Открываем...' : 'Продолжить к полному отчёту', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
                   style: FilledButton.styleFrom(
                     backgroundColor: const Color(0xFF3478F6),
                     foregroundColor: Colors.white,
@@ -944,6 +927,30 @@ class _PackagesSheet extends StatelessWidget {
             FilledButton(onPressed: () => Navigator.pop(context), child: const Text('Понятно')),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class FullReportOnlyScreen extends StatelessWidget {
+  final String vin;
+  final String plate;
+
+  const FullReportOnlyScreen({
+    super.key,
+    required this.vin,
+    required this.plate,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Полный отчёт AutoCheck')),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          FullReportAction(vin: vin, plate: plate),
+        ],
       ),
     );
   }
