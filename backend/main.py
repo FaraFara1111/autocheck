@@ -353,58 +353,13 @@ def integrations_status():
     return {"vehicle_data": get_provider_status()}
 
 @app.post("/check-car")
-def check_car(
-    car: CarRequest,
-    http_request: Request,
-    account=Depends(current_account),
-):
-    """Free preliminary check with a persistent per-account daily quota."""
-    enforce_rate_limit(http_request, action="short_report", limit=10, window_seconds=300)
-    try:
-        remaining = reserve_daily_short_check(
-            account_id=account["account_id"],
-            daily_limit=3,
-        )
-    except ValueError as error:
-        raise HTTPException(status_code=429, detail=str(error)) from error
-
-    try:
-        provider = get_provider()
-        if provider is None or not hasattr(provider, "get_precheck"):
-            raise ProviderNotConfigured("Источник предварительной проверки не настроен")
-        precheck = provider.get_precheck(vin=car.vin, plate=car.plate)
-    except ValueError as error:
-        release_daily_short_check(account_id=account["account_id"])
-        raise HTTPException(status_code=400, detail=str(error)) from error
-    except ProviderError as error:
-        release_daily_short_check(account_id=account["account_id"])
-        raise HTTPException(status_code=502, detail=str(error)) from error
-    except Exception as error:
-        release_daily_short_check(account_id=account["account_id"])
-        raise HTTPException(
-            status_code=502,
-            detail="Не удалось получить краткий отчёт от поставщика данных",
-        ) from error
-
-    vin = precheck.get("vin") or car.vin
-    vin_result = decode_vin_with_nhtsa(vin) if vin else None
-    vehicle = (
-        vin_result.get("data")
-        if vin_result and vin_result.get("data")
-        else None
+def check_car():
+    """Short reports were retired; AutoCheck now sells full reports only."""
+    raise HTTPException(
+        status_code=410,
+        detail="Краткие проверки отключены. Доступен только полный отчёт за 180 ₽.",
     )
-    return {
-        "status": "short",
-        "price_rub": 0,
-        "free_checks_remaining_today": remaining,
-        "vin": vin,
-        "plate": precheck.get("plate") or car.plate,
-        "provider": precheck.get("provider"),
-        "provider_price_rub": precheck.get("price"),
-        "precheck": precheck.get("data"),
-        "report": build_empty_report(vehicle=vehicle, vin_decode=vin_result),
-        "message": "Краткий отчёт бесплатный. Для полной истории закажите полный отчёт за 180 ₽.",
-    }
+
 
 @app.post("/check-car/full")
 def check_car_full(
