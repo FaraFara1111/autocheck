@@ -351,8 +351,13 @@ def integrations_status():
     return {"vehicle_data": get_provider_status()}
 
 @app.post("/check-car")
-def check_car():
-    """Short reports were retired; AutoCheck now sells full reports only."""
+def check_car(
+    car: CarRequest,
+    http_request: Request,
+    account=Depends(current_account),
+):
+    """Short reports are retired; require authentication before returning that status."""
+    enforce_rate_limit(http_request, action="short_report", limit=10, window_seconds=300)
     raise HTTPException(
         status_code=410,
         detail="Краткие проверки отключены. Доступен только полный отчёт за 180 ₽.",
