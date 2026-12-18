@@ -441,11 +441,11 @@ def _handle_text(message: dict[str, Any], account_id: str, telegram_user_id: int
         overview = get_admin_overview()
         send_message(
             chat_id,
-            "Панель администратора AutoCheck\\n"
-            f"Пользователей: {overview.get('users_total', 0)}\\n"
-            f"Покупных проверок на балансах: {overview.get('paid_checks_available', 0)}\\n"
-            f"Подарочных проверок: {overview.get('gift_checks_available', 0)}\\n"
-            f"Активных промокодов: {overview.get('active_promocodes', 0)}\\n"
+            "Панель администратора AutoCheck\n"
+            f"Пользователей: {overview.get('users_total', 0)}\n"
+            f"Покупных проверок на балансах: {overview.get('paid_checks_available', 0)}\n"
+            f"Подарочных проверок: {overview.get('gift_checks_available', 0)}\n"
+            f"Активных промокодов: {overview.get('active_promocodes', 0)}\n"
             f"Операций по балансам: {overview.get('wallet_operations', 0)}",
         )
         return
@@ -478,7 +478,7 @@ def _handle_text(message: dict[str, Any], account_id: str, telegram_user_id: int
         balance = get_wallet_balance(account_id=account_id)
         send_message(
             chat_id,
-            f"Баланс AutoCheck\\nКупленные проверки: {balance['paid_checks']}\\nПодарочные проверки: {balance['gift_checks']}\\nВсего: {balance['total_checks']}",
+            f"Баланс AutoCheck\nКупленные проверки: {balance['paid_checks']}\nПодарочные проверки: {balance['gift_checks']}\nВсего: {balance['total_checks']}",
         )
         return
     if text.startswith("/reports") or text == "📚 Мои отчёты":
@@ -497,7 +497,7 @@ def _handle_text(message: dict[str, Any], account_id: str, telegram_user_id: int
             lines = ["Последние заказы:"]
             for row in rows:
                 lines.append(f"{row['order_id']}: {row['vehicle_input']} — {labels.get(row['status'], row['status'])}")
-            send_message(chat_id, "\\n".join(lines))
+            send_message(chat_id, "\n".join(lines))
         return
 
     action = _get_pending_action(telegram_user_id)
