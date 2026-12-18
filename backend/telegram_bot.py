@@ -1,7 +1,7 @@
 """Telegram Bot API integration for AutoCheck.
 
 The bot uses Telegram Stars (XTR) for in-bot digital report sales. All state is
-stored in the same persistent SQLite database as the AutoCheck wallet.
+stored in the same configured database as the AutoCheck wallet.
 """
 from __future__ import annotations
 
