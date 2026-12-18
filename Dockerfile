@@ -22,4 +22,4 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY backend ./backend
 COPY --from=web-build /app/build/web ./build/web
 EXPOSE 8000
-CMD ["sh", "-c", "uvicorn backend.main:app --host 0.0.0.0 --port ${PORT:-8000}"]
+CMD ["sh", "-c", "python -m backend.register_telegram_webhook || echo \"Telegram webhook registration skipped or failed; API will still start\"; exec uvicorn backend.main:app --host 0.0.0.0 --port ${PORT:-8000}"]
