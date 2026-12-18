@@ -16,24 +16,22 @@ from pydantic import BaseModel, field_validator, model_validator
 from starlette.concurrency import run_in_threadpool
 
 try:
-    from .report import apipoint_report_has_data, build_empty_report, normalize_apipoint_report
-    from .providers import get_provider, get_full_report_provider, get_provider_status
+    from .providers import get_full_report_provider, get_provider_status
     from .providers.base import ProviderError, ProviderNotConfigured
     from .wallet_charges import consume_check
     from .vin_decoder import decode_vin_with_nhtsa
     from .auth import initialize_auth_storage, login_account, register_account, resolve_session, revoke_session
-    from .wallet import get_wallet_balance, get_wallet_ledger, redeem_promo_code, reserve_daily_short_check, release_daily_short_check
+    from .wallet import get_wallet_balance, get_wallet_ledger, redeem_promo_code
     from .admin import get_admin_overview, list_users, adjust_user_wallet, admin_create_promo
     from .telegram_bot import initialize_telegram_storage, process_telegram_update, validate_webhook_secret
 except ImportError:
     # Also supports running Uvicorn from inside the backend folder.
-    from report import apipoint_report_has_data, build_empty_report, normalize_apipoint_report
-    from providers import get_provider, get_full_report_provider, get_provider_status
+    from providers import get_full_report_provider, get_provider_status
     from providers.base import ProviderError, ProviderNotConfigured
     from wallet_charges import consume_check
     from vin_decoder import decode_vin_with_nhtsa
     from auth import initialize_auth_storage, login_account, register_account, resolve_session, revoke_session
-    from wallet import get_wallet_balance, get_wallet_ledger, redeem_promo_code, reserve_daily_short_check, release_daily_short_check
+    from wallet import get_wallet_balance, get_wallet_ledger, redeem_promo_code
     from admin import get_admin_overview, list_users, adjust_user_wallet, admin_create_promo
     from telegram_bot import initialize_telegram_storage, process_telegram_update, validate_webhook_secret
 
@@ -172,9 +170,19 @@ def current_account(
     return account
 
 
+def is_admin_account(account: dict, configured_account_id: str | None = None) -> bool:
+    """Authorize the configured administrator by immutable account ID only."""
+    expected_id = (
+        os.getenv("AUTOCHECK_ADMIN_ACCOUNT_ID", "")
+        if configured_account_id is None
+        else configured_account_id
+    ).strip()
+    actual_id = str(account.get("account_id", "")).strip()
+    return bool(expected_id and actual_id and actual_id == expected_id)
+
+
 def require_admin(account=Depends(current_account)):
-    configured_email = os.getenv("AUTOCHECK_ADMIN_EMAIL", "").strip().lower()
-    if not configured_email or account["email"].strip().lower() != configured_email:
+    if not is_admin_account(account):
         raise HTTPException(status_code=403, detail="Доступ только для администратора")
     return account
 
@@ -270,7 +278,7 @@ def me(account=Depends(current_account)):
     return {
         "account_id": account["account_id"],
         "email": account["email"],
-        "is_admin": bool(os.getenv("AUTOCHECK_ADMIN_EMAIL", "").strip()) and account["email"].strip().lower() == os.getenv("AUTOCHECK_ADMIN_EMAIL", "").strip().lower(),
+        "is_admin": is_admin_account(account),
         "balance": get_wallet_balance(account_id=account["account_id"]),
     }
 
@@ -348,53 +356,13 @@ def check_car(
     http_request: Request,
     account=Depends(current_account),
 ):
-    """Free preliminary check with a persistent per-account daily quota."""
+    """Short reports are retired; require authentication before returning that status."""
     enforce_rate_limit(http_request, action="short_report", limit=10, window_seconds=300)
-    try:
-        remaining = reserve_daily_short_check(
-            account_id=account["account_id"],
-            daily_limit=3,
-        )
-    except ValueError as error:
-        raise HTTPException(status_code=429, detail=str(error)) from error
-
-    try:
-        provider = get_provider()
-        if provider is None or not hasattr(provider, "get_precheck"):
-            raise ProviderNotConfigured("Источник предварительной проверки не настроен")
-        precheck = provider.get_precheck(vin=car.vin, plate=car.plate)
-    except ValueError as error:
-        release_daily_short_check(account_id=account["account_id"])
-        raise HTTPException(status_code=400, detail=str(error)) from error
-    except ProviderError as error:
-        release_daily_short_check(account_id=account["account_id"])
-        raise HTTPException(status_code=502, detail=str(error)) from error
-    except Exception as error:
-        release_daily_short_check(account_id=account["account_id"])
-        raise HTTPException(
-            status_code=502,
-            detail="Не удалось получить краткий отчёт от поставщика данных",
-        ) from error
-
-    vin = precheck.get("vin") or car.vin
-    vin_result = decode_vin_with_nhtsa(vin) if vin else None
-    vehicle = (
-        vin_result.get("data")
-        if vin_result and vin_result.get("data")
-        else None
+    raise HTTPException(
+        status_code=410,
+        detail="Краткие проверки отключены. Доступен только полный отчёт за 180 ₽.",
     )
-    return {
-        "status": "short",
-        "price_rub": 0,
-        "free_checks_remaining_today": remaining,
-        "vin": vin,
-        "plate": precheck.get("plate") or car.plate,
-        "provider": precheck.get("provider"),
-        "provider_price_rub": precheck.get("price"),
-        "precheck": precheck.get("data"),
-        "report": build_empty_report(vehicle=vehicle, vin_decode=vin_result),
-        "message": "Краткий отчёт бесплатный. Для полной истории закажите полный отчёт за 180 ₽.",
-    }
+
 
 @app.post("/check-car/full")
 def check_car_full(
@@ -426,48 +394,27 @@ def check_car_full(
             detail="Не удалось получить полный отчёт от поставщика данных",
         ) from error
 
-    provider_pdf_url = None
-    provider_pdf_url_expires_at = None
-    if getattr(provider, "name", "") == "antiperekup":
-        provider_pdf_url = provider_result.get("pdf_url")
-        provider_pdf_url_expires_at = provider_result.get("pdf_url_expires_at")
-        vehicle = provider_result.get("vehicle")
-        if not isinstance(vehicle, dict) or not provider_pdf_url:
-            raise HTTPException(
-                status_code=502,
-                detail="Антиперекуп не вернул готовый PDF полного отчёта; проверка не списана",
-            )
-        normalized_report = {
-            "vehicle": vehicle,
-            "sections": {},
-            "generated_at": datetime.now().astimezone().isoformat(),
-            "provider_report_id": provider_result.get("request_id"),
-            "pdf_available_until": provider_result.get("pdf_available_until"),
-        }
-    else:
-        report_data = provider_result.get("report") if isinstance(provider_result, dict) else None
-        if not apipoint_report_has_data(report_data):
-            raise HTTPException(
-                status_code=502,
-                detail="Поставщик не вернул содержательные данные отчёта; проверка не списана",
-            )
-
-        normalized_report = normalize_apipoint_report(
-            report_data,
-            vin=provider_result.get("vin") or car.vin,
-            plate=provider_result.get("plate") or car.plate,
+    if getattr(provider, "name", "") != "antiperekup":
+        raise HTTPException(
+            status_code=502,
+            detail="В AutoCheck разрешён только поставщик полного отчёта Антиперекуп",
         )
-        reportable_sections = [
-            section
-            for section in normalized_report.get("sections", {}).values()
-            if isinstance(section, dict)
-            and section.get("status") in {"found", "not_found"}
-        ]
-        if not reportable_sections:
-            raise HTTPException(
-                status_code=502,
-                detail="Не удалось подтвердить содержательные разделы отчёта; проверка не списана",
-            )
+
+    provider_pdf_url = provider_result.get("pdf_url")
+    provider_pdf_url_expires_at = provider_result.get("pdf_url_expires_at")
+    vehicle = provider_result.get("vehicle")
+    if not isinstance(vehicle, dict) or not provider_pdf_url:
+        raise HTTPException(
+            status_code=502,
+            detail="Антиперекуп не вернул готовый PDF полного отчёта; проверка не списана",
+        )
+    normalized_report = {
+        "vehicle": vehicle,
+        "sections": {},
+        "generated_at": datetime.now().astimezone().isoformat(),
+        "provider_report_id": provider_result.get("request_id"),
+        "pdf_available_until": provider_result.get("pdf_available_until"),
+    }
 
     try:
         charge = consume_check(
@@ -487,13 +434,8 @@ def check_car_full(
         "provider_pdf_url_expires_at": provider_pdf_url_expires_at,
         "report": normalized_report,
         "wallet": charge["balance"],
-        "message": (
-            "Полный PDF-отчёт Антиперекуп готов. Откройте оригинальный документ из карточки отчёта."
-            if provider_pdf_url
-            else "Полный отчёт получен и обработан."
-        ),
+        "message": "Полный PDF-отчёт Антиперекуп готов. Откройте оригинальный документ из карточки отчёта.",
     }
-
 
 
 @app.post("/telegram/webhook")
