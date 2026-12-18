@@ -26,8 +26,6 @@ try:
     from .providers import get_full_report_provider
     from .admin import get_admin_overview
     from .providers.base import ProviderError, ProviderNotConfigured
-    from .report import build_empty_report
-    from .vin_decoder import decode_vin_with_nhtsa
 except ImportError:
     from wallet import (
         _connect, initialize_wallet_storage, get_wallet_balance,
@@ -35,8 +33,6 @@ except ImportError:
     from providers import get_full_report_provider
     from admin import get_admin_overview
     from providers.base import ProviderError, ProviderNotConfigured
-    from report import build_empty_report
-    from vin_decoder import decode_vin_with_nhtsa
 
 VIN_PATTERN = re.compile(r"^[A-HJ-NPR-Z0-9]{17}$")
 PLATE_PATTERN = re.compile(r"^[АВЕКМНОРСТУХABEKMHOPCTYX]\d{3}[АВЕКМНОРСТУХABEKMHOPCTYX]{2}\d{2,3}$")
@@ -226,32 +222,6 @@ def _normalize_vehicle_input(value: str) -> tuple[str, str]:
     if PLATE_PATTERN.fullmatch(plate):
         return "plate", plate
     raise ValueError("Не распознал данные. Отправьте VIN из 17 символов или госномер, например А123АА777.")
-
-
-def _format_short_result(result: dict[str, Any], remaining: int) -> str:
-    precheck = result.get("precheck") or {}
-    if not isinstance(precheck, dict):
-        precheck = {"data": precheck}
-    lines = ["Предварительная проверка завершена"]
-    vehicle = result.get("report", {}).get("vehicle", {}) if isinstance(result.get("report"), dict) else {}
-    if isinstance(vehicle, dict):
-        for key, label in (("make", "Марка"), ("model", "Модель"), ("year", "Год"), ("vin", "VIN")):
-            value = vehicle.get(key)
-            if value:
-                lines.append(f"{label}: {value}")
-    data = precheck.get("data", precheck)
-    if isinstance(data, dict):
-        for key, label in (("vin", "VIN"), ("plate", "Госномер"), ("brand", "Марка"), ("model", "Модель"), ("year", "Год"), ("color", "Цвет")):
-            value = data.get(key)
-            if value and str(value) not in [line.split(": ", 1)[-1] for line in lines]:
-                lines.append(f"{label}: {str(value)[:120]}")
-    lines.extend([
-        "",
-        "Это краткая проверка, а не полная история автомобиля.",
-        f"Бесплатных проверок осталось сегодня: {remaining}.",
-        "Полный PDF-отчёт — 180 ₽ в AutoCheck (оплата в Telegram — Stars).",
-    ])
-    return "\n".join(lines)
 
 
 def _create_payment_intent(*, telegram_user_id: int, account_id: str, chat_id: int, amount_stars: int) -> str:
