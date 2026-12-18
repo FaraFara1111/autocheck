@@ -55,6 +55,15 @@ class TelegramBotStorageTests(unittest.TestCase):
             chat_id=12345,
             amount_stars=250,
         )
+        with wallet._connect() as db:
+            db.execute(
+                """INSERT INTO telegram_report_jobs
+                   (order_id, payload, telegram_user_id, account_id, chat_id,
+                    vehicle_input, status, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, ?)""",
+                (f"pending:{payload}", payload, "12345", "telegram:12345",
+                 "12345", "vin:WVWZZZ1JZXW000001", "now", "now"),
+            )
         with patch.object(telegram_bot, "_telegram_call") as api:
             telegram_bot._answer_pre_checkout({
                 "id": "precheckout-1",
@@ -75,6 +84,39 @@ class TelegramBotStorageTests(unittest.TestCase):
             })
             rejected = api.call_args.args[1]
             self.assertFalse(rejected["ok"])
+
+    def test_precheckout_rejects_invoice_without_a_pending_report_job(self):
+        payload = telegram_bot._create_payment_intent(
+            telegram_user_id=12345,
+            account_id="telegram:12345",
+            chat_id=12345,
+            amount_stars=250,
+        )
+        with patch.object(telegram_bot, "_telegram_call") as api:
+            telegram_bot._answer_pre_checkout({
+                "id": "precheckout-no-job",
+                "from": {"id": 12345},
+                "invoice_payload": payload,
+                "currency": "XTR",
+                "total_amount": 250,
+            })
+        self.assertFalse(api.call_args.args[1]["ok"])
+
+    def test_failed_invoice_send_cleans_up_pending_order(self):
+        with patch.dict(os.environ, {"TELEGRAM_FULL_REPORT_PRICE_STARS": "250"}):
+            with patch.object(telegram_bot, "_telegram_call", side_effect=RuntimeError("Telegram unavailable")):
+                with self.assertRaisesRegex(RuntimeError, "Telegram unavailable"):
+                    telegram_bot._send_full_invoice(
+                        telegram_user_id=12345,
+                        account_id="telegram:12345",
+                        chat_id=12345,
+                        vehicle_input="vin:WVWZZZ1JZXW000001",
+                    )
+        with wallet._connect() as db:
+            intents = db.execute("SELECT COUNT(*) AS count FROM telegram_payment_intents").fetchone()
+            jobs = db.execute("SELECT COUNT(*) AS count FROM telegram_report_jobs").fetchone()
+        self.assertEqual(intents["count"], 0)
+        self.assertEqual(jobs["count"], 0)
 
     def test_vehicle_input_normalizes_russian_plate_and_vin(self):
         self.assertEqual(

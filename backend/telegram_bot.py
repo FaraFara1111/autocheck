@@ -1,7 +1,7 @@
 """Telegram Bot API integration for AutoCheck.
 
 The bot uses Telegram Stars (XTR) for in-bot digital report sales. All state is
-stored in the same persistent SQLite database as the AutoCheck wallet.
+stored in the same configured database as the AutoCheck wallet.
 """
 from __future__ import annotations
 
@@ -22,21 +22,17 @@ from typing import Any
 try:
     from .wallet import (
         _connect, initialize_wallet_storage, get_wallet_balance,
-        reserve_daily_short_check, release_daily_short_check,
     )
-    from .providers import get_provider, get_full_report_provider
+    from .providers import get_full_report_provider
+    from .admin import get_admin_overview
     from .providers.base import ProviderError, ProviderNotConfigured
-    from .report import build_empty_report
-    from .vin_decoder import decode_vin_with_nhtsa
 except ImportError:
     from wallet import (
         _connect, initialize_wallet_storage, get_wallet_balance,
-        reserve_daily_short_check, release_daily_short_check,
     )
-    from providers import get_provider, get_full_report_provider
+    from providers import get_full_report_provider
+    from admin import get_admin_overview
     from providers.base import ProviderError, ProviderNotConfigured
-    from report import build_empty_report
-    from vin_decoder import decode_vin_with_nhtsa
 
 VIN_PATTERN = re.compile(r"^[A-HJ-NPR-Z0-9]{17}$")
 PLATE_PATTERN = re.compile(r"^[АВЕКМНОРСТУХABEKMHOPCTYX]\d{3}[АВЕКМНОРСТУХABEKMHOPCTYX]{2}\d{2,3}$")
@@ -47,7 +43,7 @@ PLATE_TRANSLATION = str.maketrans({
 })
 MENU = {
     "keyboard": [
-        [{"text": "🔎 Краткая проверка"}, {"text": "📄 Полный отчёт"}],
+        [{"text": "📄 Полный отчёт"}],
         [{"text": "💳 Баланс"}, {"text": "📚 Мои отчёты"}],
         [{"text": "🆘 Поддержка"}],
     ],
@@ -71,6 +67,15 @@ def _stars_price() -> int:
     except (TypeError, ValueError):
         return 0
     return value if 1 <= value <= 100000 else 0
+
+
+def _telegram_admin_ids() -> set[str]:
+    raw = os.getenv("TELEGRAM_ADMIN_IDS", os.getenv("TELEGRAM_ADMIN_ID", ""))
+    return {value.strip() for value in raw.split(",") if value.strip().isdigit()}
+
+
+def _is_telegram_admin(telegram_user_id: int) -> bool:
+    return str(telegram_user_id) in _telegram_admin_ids()
 
 
 def initialize_telegram_storage() -> None:
@@ -219,32 +224,6 @@ def _normalize_vehicle_input(value: str) -> tuple[str, str]:
     raise ValueError("Не распознал данные. Отправьте VIN из 17 символов или госномер, например А123АА777.")
 
 
-def _format_short_result(result: dict[str, Any], remaining: int) -> str:
-    precheck = result.get("precheck") or {}
-    if not isinstance(precheck, dict):
-        precheck = {"data": precheck}
-    lines = ["Предварительная проверка завершена"]
-    vehicle = result.get("report", {}).get("vehicle", {}) if isinstance(result.get("report"), dict) else {}
-    if isinstance(vehicle, dict):
-        for key, label in (("make", "Марка"), ("model", "Модель"), ("year", "Год"), ("vin", "VIN")):
-            value = vehicle.get(key)
-            if value:
-                lines.append(f"{label}: {value}")
-    data = precheck.get("data", precheck)
-    if isinstance(data, dict):
-        for key, label in (("vin", "VIN"), ("plate", "Госномер"), ("brand", "Марка"), ("model", "Модель"), ("year", "Год"), ("color", "Цвет")):
-            value = data.get(key)
-            if value and str(value) not in [line.split(": ", 1)[-1] for line in lines]:
-                lines.append(f"{label}: {str(value)[:120]}")
-    lines.extend([
-        "",
-        "Это краткая проверка, а не полная история автомобиля.",
-        f"Бесплатных проверок осталось сегодня: {remaining}.",
-        "Полный PDF-отчёт — 180 ₽ в AutoCheck (оплата в Telegram — Stars).",
-    ])
-    return "\n".join(lines)
-
-
 def _create_payment_intent(*, telegram_user_id: int, account_id: str, chat_id: int, amount_stars: int) -> str:
     payload = f"acfull:{uuid.uuid4().hex}"
     initialize_telegram_storage()
@@ -283,15 +262,22 @@ def _send_full_invoice(*, telegram_user_id: int, account_id: str, chat_id: int, 
                ON CONFLICT(payload) DO NOTHING""",
             (f"pending:{payload}", payload, str(telegram_user_id), account_id, str(chat_id), vehicle_input, _now(), _now()),
         )
-    _telegram_call("sendInvoice", {
-        "chat_id": chat_id,
-        "title": "Полный отчёт AutoCheck",
-        "description": f"Полная история автомобиля по VIN или госномеру. Цена на сайте: {FULL_REPORT_PRICE_RUB} ₽.",
-        "payload": payload,
-        "provider_token": "",
-        "currency": "XTR",
-        "prices": [{"label": "Полный отчёт", "amount": amount}],
-    })
+    try:
+        _telegram_call("sendInvoice", {
+            "chat_id": chat_id,
+            "title": "Полный отчёт AutoCheck",
+            "description": f"Полная история автомобиля по VIN или госномеру. Цена на сайте: {FULL_REPORT_PRICE_RUB} ₽.",
+            "payload": payload,
+            "provider_token": "",
+            "currency": "XTR",
+            "prices": [{"label": "Полный отчёт", "amount": amount}],
+        })
+    except Exception:
+        # Do not leave an orphaned pending order if Telegram rejects the invoice.
+        with _connect() as db:
+            db.execute("DELETE FROM telegram_report_jobs WHERE payload=? AND order_id=?", (payload, f"pending:{payload}"))
+            db.execute("DELETE FROM telegram_payment_intents WHERE payload=? AND status='pending'", (payload,))
+        raise
 
 
 def _answer_pre_checkout(query: dict[str, Any]) -> None:
@@ -305,8 +291,11 @@ def _answer_pre_checkout(query: dict[str, Any]) -> None:
         initialize_telegram_storage()
         with _connect() as db:
             intent = db.execute(
-                "SELECT telegram_user_id, amount_stars, status FROM telegram_payment_intents WHERE payload=?",
-                (payload,),
+                """SELECT i.telegram_user_id, i.amount_stars, i.status
+                   FROM telegram_payment_intents i
+                   JOIN telegram_report_jobs j ON j.payload=i.payload
+                   WHERE i.payload=? AND j.order_id=?""",
+                (payload, f"pending:{payload}"),
             ).fetchone()
         approved = bool(
             intent
@@ -410,15 +399,46 @@ def _handle_successful_payment(message: dict[str, Any], telegram_user_id: int, c
 
 def _handle_text(message: dict[str, Any], account_id: str, telegram_user_id: int, chat_id: int) -> None:
     text = (message.get("text") or "").strip()
+
+    if text in {"/id", "/myid"}:
+        send_message(chat_id, f"Ваш Telegram ID: {telegram_user_id}")
+        return
+
+    if text.startswith("/admin"):
+        if not _is_telegram_admin(telegram_user_id):
+            send_message(chat_id, "Доступ запрещён.")
+            return
+        overview = get_admin_overview()
+        send_message(
+            chat_id,
+            "Панель администратора AutoCheck\n"
+            f"Пользователей: {overview.get('users_total', 0)}\n"
+            f"Покупных проверок на балансах: {overview.get('paid_checks_available', 0)}\n"
+            f"Подарочных проверок: {overview.get('gift_checks_available', 0)}\n"
+            f"Активных промокодов: {overview.get('active_promocodes', 0)}\n"
+            f"Операций по балансам: {overview.get('wallet_operations', 0)}",
+        )
+        return
+
     if text.startswith("/start"):
-        send_message(chat_id, "Добро пожаловать в AutoCheck! Здесь можно бесплатно проверить основные данные автомобиля и заказать полный PDF-отчёт.", reply_markup=MENU)
+        send_message(
+            chat_id,
+            "Добро пожаловать в AutoCheck! Здесь доступен полный PDF-отчёт по истории автомобиля.",
+            reply_markup=MENU,
+        )
         return
     if text.startswith("/paysupport") or text == "🆘 Поддержка":
-        send_message(chat_id, "Поддержка AutoCheck: опишите проблему и приложите Telegram ID платежа из истории Stars, если вопрос связан с оплатой. Возврат оплаты рассматривается по каждому заказу отдельно.")
+        send_message(
+            chat_id,
+            "Поддержка AutoCheck: опишите проблему и приложите Telegram ID платежа из истории Stars, если вопрос связан с оплатой. Возврат оплаты рассматривается по каждому заказу отдельно.",
+        )
         return
     if text.startswith("/check") or text == "🔎 Краткая проверка":
-        _set_pending_action(telegram_user_id, "short")
-        send_message(chat_id, "Отправьте VIN (17 символов) или госномер автомобиля.")
+        send_message(
+            chat_id,
+            "Краткие проверки отключены. В AutoCheck доступен только полный отчёт.",
+            reply_markup=MENU,
+        )
         return
     if text.startswith("/full") or text == "📄 Полный отчёт":
         _set_pending_action(telegram_user_id, "full")
@@ -426,7 +446,10 @@ def _handle_text(message: dict[str, Any], account_id: str, telegram_user_id: int
         return
     if text.startswith("/balance") or text == "💳 Баланс":
         balance = get_wallet_balance(account_id=account_id)
-        send_message(chat_id, f"Баланс AutoCheck\nКупленные проверки: {balance['paid_checks']}\nПодарочные проверки: {balance['gift_checks']}\nВсего: {balance['total_checks']}")
+        send_message(
+            chat_id,
+            f"Баланс AutoCheck\nКупленные проверки: {balance['paid_checks']}\nПодарочные проверки: {balance['gift_checks']}\nВсего: {balance['total_checks']}",
+        )
         return
     if text.startswith("/reports") or text == "📚 Мои отчёты":
         initialize_telegram_storage()
@@ -448,58 +471,21 @@ def _handle_text(message: dict[str, Any], account_id: str, telegram_user_id: int
         return
 
     action = _get_pending_action(telegram_user_id)
-    if action not in {"short", "full"}:
-        send_message(chat_id, "Выберите действие в меню ниже.", reply_markup=MENU)
+    if action != "full":
+        send_message(chat_id, "Выберите полный отчёт в меню ниже.", reply_markup=MENU)
         return
     try:
         kind, value = _normalize_vehicle_input(text)
     except ValueError as error:
         send_message(chat_id, str(error))
         return
+    _send_full_invoice(
+        telegram_user_id=telegram_user_id,
+        account_id=account_id,
+        chat_id=chat_id,
+        vehicle_input=f"{kind}:{value}",
+    )
     _set_pending_action(telegram_user_id, None)
-    if action == "full":
-        _send_full_invoice(
-            telegram_user_id=telegram_user_id,
-            account_id=account_id,
-            chat_id=chat_id,
-            vehicle_input=f"{kind}:{value}",
-        )
-        return
-
-    reserved = False
-    try:
-        remaining = reserve_daily_short_check(account_id=account_id, daily_limit=3)
-        reserved = True
-        provider = get_provider()
-        if provider is None or not hasattr(provider, "get_precheck"):
-            raise ProviderNotConfigured("Источник краткой проверки пока не настроен.")
-        result = provider.get_precheck(vin=value if kind == "vin" else None, plate=value if kind == "plate" else None)
-    except Exception as error:
-        if reserved:
-            try:
-                release_daily_short_check(account_id=account_id)
-            except Exception:
-                pass
-        if isinstance(error, ValueError):
-            send_message(chat_id, str(error))
-        elif isinstance(error, ProviderError):
-            send_message(chat_id, f"Не удалось получить краткую проверку: {error}")
-        else:
-            send_message(chat_id, "Источник краткой проверки временно недоступен. Попробуйте позже.")
-        return
-
-    vin = result.get("vin") or (value if kind == "vin" else None)
-    try:
-        vin_result = decode_vin_with_nhtsa(vin) if vin else None
-    except Exception:
-        vin_result = None
-    vehicle = vin_result.get("data") if vin_result and vin_result.get("data") else None
-    report = build_empty_report(vehicle=vehicle, vin_decode=vin_result)
-    response = {
-        "precheck": result.get("data"),
-        "report": report,
-    }
-    send_message(chat_id, _format_short_result(response, remaining))
 
 
 def handle_update(update: dict[str, Any]) -> None:

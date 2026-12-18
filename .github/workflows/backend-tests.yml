@@ -8,11 +8,15 @@ on:
       - feature/postgresql-storage-migration
       - feature/robokassa-report-payments
       - feature/telegram-bot
+      - deploy/telegram-worker
+      - sync/telegram-worker-with-autocheck
   pull_request:
     branches:
       - main
       - fix/apipoint-report-and-sqlite-cleanup
       - feature/robokassa-report-payments
+      - deploy/telegram-worker
+      - sync/telegram-worker-with-autocheck
 
 jobs:
   backend-tests:
