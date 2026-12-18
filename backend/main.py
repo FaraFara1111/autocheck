@@ -1,5 +1,6 @@
 import logging
 import os
+from contextlib import asynccontextmanager
 import re
 import time
 import uuid
@@ -24,6 +25,7 @@ try:
     from .wallet import get_wallet_balance, get_wallet_ledger, redeem_promo_code
     from .admin import get_admin_overview, list_users, adjust_user_wallet, admin_create_promo
     from .telegram_bot import initialize_telegram_storage, process_telegram_update, validate_webhook_secret
+    from .register_telegram_webhook import register_webhook
 except ImportError:
     # Also supports running Uvicorn from inside the backend folder.
     from providers import get_full_report_provider, get_provider_status
@@ -34,11 +36,45 @@ except ImportError:
     from wallet import get_wallet_balance, get_wallet_ledger, redeem_promo_code
     from admin import get_admin_overview, list_users, adjust_user_wallet, admin_create_promo
     from telegram_bot import initialize_telegram_storage, process_telegram_update, validate_webhook_secret
+    from register_telegram_webhook import register_webhook
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    """Register Telegram's webhook automatically when production settings exist."""
+    required = (
+        "TELEGRAM_BOT_TOKEN",
+        "TELEGRAM_WEBHOOK_SECRET",
+        "TELEGRAM_WEBHOOK_URL",
+    )
+    missing = [name for name in required if not os.getenv(name, "").strip()]
+    if missing:
+        logging.info(
+            "telegram_webhook_registration_skipped missing_environment=%s",
+            ",".join(missing),
+        )
+    else:
+        try:
+            result = await run_in_threadpool(register_webhook)
+            logging.info(
+                "telegram_webhook_registered url=%s pending_update_count=%s",
+                result.get("url", "configured"),
+                result.get("pending_update_count", "unknown"),
+            )
+        except Exception as error:
+            # A temporary Telegram outage must not prevent the API from starting.
+            # Log only the exception type; never expose tokens or secret values.
+            logging.error(
+                "telegram_webhook_registration_failed error_type=%s",
+                type(error).__name__,
+            )
+    yield
+
 
 app = FastAPI(
     title="AutoCheck API",
     description="Система проверки автомобилей",
     version="1.5.0",
+    lifespan=lifespan,
 )
 
 # For production set AUTOCHECK_ALLOWED_ORIGINS to a comma-separated
