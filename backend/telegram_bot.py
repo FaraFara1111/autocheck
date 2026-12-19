@@ -24,14 +24,14 @@ try:
         _connect, initialize_wallet_storage, get_wallet_balance,
     )
     from .providers import get_full_report_provider
-    from .admin import get_admin_overview
+    from .admin import get_admin_overview, list_telegram_users, grant_telegram_gift
     from .providers.base import ProviderError, ProviderNotConfigured
 except ImportError:
     from wallet import (
         _connect, initialize_wallet_storage, get_wallet_balance,
     )
     from providers import get_full_report_provider
-    from admin import get_admin_overview
+    from admin import get_admin_overview, list_telegram_users, grant_telegram_gift
     from providers.base import ProviderError, ProviderNotConfigured
 
 VIN_PATTERN = re.compile(r"^[A-HJ-NPR-Z0-9]{17}$")
@@ -46,6 +46,13 @@ MENU = {
         [{"text": "📄 Полный отчёт"}],
         [{"text": "💳 Баланс"}, {"text": "📚 Мои отчёты"}],
         [{"text": "🆘 Поддержка"}],
+    ],
+    "resize_keyboard": True,
+}
+ADMIN_MENU = {
+    "keyboard": [
+        [{"text": "👥 Пользователи"}, {"text": "🎁 Начислить проверки"}],
+        [{"text": "📊 Статистика"}, {"text": "⬅️ Главное меню"}],
     ],
     "resize_keyboard": True,
 }
@@ -411,13 +418,70 @@ def _handle_text(message: dict[str, Any], account_id: str, telegram_user_id: int
         overview = get_admin_overview()
         send_message(
             chat_id,
-            "Панель администратора AutoCheck\n"
-            f"Пользователей: {overview.get('users_total', 0)}\n"
-            f"Покупных проверок на балансах: {overview.get('paid_checks_available', 0)}\n"
-            f"Подарочных проверок: {overview.get('gift_checks_available', 0)}\n"
-            f"Активных промокодов: {overview.get('active_promocodes', 0)}\n"
-            f"Операций по балансам: {overview.get('wallet_operations', 0)}",
+            "🛠 Панель администратора AutoCheck\\n\\n"
+            f"Пользователей: {overview.get('users_total', 0)}\\n"
+            f"Покупных проверок на балансах: {overview.get('paid_checks_available', 0)}\\n"
+            f"Подарочных проверок: {overview.get('gift_checks_available', 0)}\\n"
+            f"Активных промокодов: {overview.get('active_promocodes', 0)}\\n"
+            f"Операций по балансам: {overview.get('wallet_operations', 0)}\\n\\n"
+            "Выберите действие:",
+            reply_markup=ADMIN_MENU,
         )
+        return
+
+    if text == "👥 Пользователи" or text == "/users":
+        if not _is_telegram_admin(telegram_user_id):
+            send_message(chat_id, "Доступ запрещён.")
+            return
+        result = list_telegram_users(limit=20)
+        if not result["items"]:
+            send_message(chat_id, "Пользователей Telegram пока нет.", reply_markup=ADMIN_MENU)
+            return
+        lines = [f"👥 Пользователи Telegram: {result['total']} (последние {len(result['items'])})"]
+        for user in result["items"]:
+            total = user["paid_checks"] + user["gift_checks"]
+            lines.append(
+                f"ID: {user['telegram_user_id']} — всего {total} "
+                f"(куплено {user['paid_checks']}, подарено {user['gift_checks']})"
+            )
+        send_message(chat_id, "\\n".join(lines), reply_markup=ADMIN_MENU)
+        return
+
+    if text == "🎁 Начислить проверки" or text == "/gift":
+        if not _is_telegram_admin(telegram_user_id):
+            send_message(chat_id, "Доступ запрещён.")
+            return
+        _set_pending_action(telegram_user_id, "admin_gift")
+        send_message(
+            chat_id,
+            "🎁 Начисление подарочных проверок\\n"
+            "Отправьте Telegram ID пользователя и количество через пробел.\\n"
+            "Например: 123456789 1\\n\\n"
+            "Пользователь должен предварительно запустить бота командой /start.",
+            reply_markup=ADMIN_MENU,
+        )
+        return
+
+    if text == "📊 Статистика":
+        if not _is_telegram_admin(telegram_user_id):
+            send_message(chat_id, "Доступ запрещён.")
+            return
+        overview = get_admin_overview()
+        send_message(
+            chat_id,
+            "📊 Статистика AutoCheck\\n"
+            f"Пользователей: {overview.get('users_total', 0)}\\n"
+            f"Покупных проверок: {overview.get('paid_checks_available', 0)}\\n"
+            f"Подарочных проверок: {overview.get('gift_checks_available', 0)}\\n"
+            f"Промокодов: {overview.get('active_promocodes', 0)}\\n"
+            f"Операций: {overview.get('wallet_operations', 0)}",
+            reply_markup=ADMIN_MENU,
+        )
+        return
+
+    if text == "⬅️ Главное меню":
+        _set_pending_action(telegram_user_id, None)
+        send_message(chat_id, "Главное меню AutoCheck.", reply_markup=MENU)
         return
 
     if text.startswith("/start"):
@@ -471,6 +535,35 @@ def _handle_text(message: dict[str, Any], account_id: str, telegram_user_id: int
         return
 
     action = _get_pending_action(telegram_user_id)
+    if action == "admin_gift":
+        if not _is_telegram_admin(telegram_user_id):
+            _set_pending_action(telegram_user_id, None)
+            send_message(chat_id, "Доступ запрещён.")
+            return
+        match = re.fullmatch(r"(\\d{1,20})\\s+([1-9]\\d{0,3}|10000)", text)
+        if not match:
+            send_message(chat_id, "Неверный формат. Отправьте: Telegram_ID количество (например, 123456789 1).")
+            return
+        try:
+            result = grant_telegram_gift(
+                telegram_user_id=match.group(1),
+                amount=int(match.group(2)),
+            )
+        except ValueError as error:
+            send_message(chat_id, str(error), reply_markup=ADMIN_MENU)
+            return
+        _set_pending_action(telegram_user_id, None)
+        balance = result["balance"]
+        send_message(
+            chat_id,
+            "✅ Проверки начислены\\n"
+            f"Пользователь: {result['telegram_user_id']}\\n"
+            f"Начислено: {result['gifted_checks']}\\n"
+            f"Подарочный баланс: {balance['gift_checks']}\\n"
+            f"Всего проверок: {balance['total_checks']}",
+            reply_markup=ADMIN_MENU,
+        )
+        return
     if action != "full":
         send_message(chat_id, "Выберите полный отчёт в меню ниже.", reply_markup=MENU)
         return
