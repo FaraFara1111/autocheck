@@ -53,6 +53,80 @@ def list_users(limit: int = 100, offset: int = 0) -> dict[str, Any]:
     return {"total": total, "items": [dict(row) for row in rows]}
 
 
+
+def list_telegram_users(limit: int = 20) -> dict[str, Any]:
+    """Return registered Telegram users and their shared AutoCheck wallet balances."""
+    safe_limit = max(1, min(int(limit), 100))
+    initialize_wallet_storage()
+    with _connect() as db:
+        rows = db.execute(
+            """SELECT t.telegram_user_id, t.account_id, t.created_at,
+                      COALESCE(w.paid_checks, 0) AS paid_checks,
+                      COALESCE(w.gift_checks, 0) AS gift_checks
+               FROM telegram_users t
+               LEFT JOIN wallets w ON w.account_id = t.account_id
+               ORDER BY t.created_at DESC
+               LIMIT ?""",
+            (safe_limit,),
+        ).fetchall()
+        total = db.execute("SELECT COUNT(*) AS n FROM telegram_users").fetchone()["n"]
+    return {"total": total, "items": [dict(row) for row in rows]}
+
+
+def grant_telegram_gift(*, telegram_user_id: str, amount: int, reason: str = "Подарок администратора Telegram") -> dict[str, Any]:
+    """Atomically grant gift checks to a registered Telegram account and audit the change."""
+    user_id = str(telegram_user_id).strip()
+    if not user_id.isdigit() or len(user_id) > 20:
+        raise ValueError("Укажите корректный Telegram ID")
+    if not isinstance(amount, int) or amount < 1 or amount > 10000:
+        raise ValueError("Количество проверок должно быть от 1 до 10000")
+    clean_reason = reason.strip()
+    if not clean_reason or len(clean_reason) > 200:
+        raise ValueError("Некорректная причина начисления")
+
+    initialize_wallet_storage()
+    account_id = f"telegram:{user_id}"
+    now = datetime.now(timezone.utc).isoformat()
+    with _connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        user = db.execute(
+            "SELECT telegram_user_id FROM telegram_users WHERE telegram_user_id = ?",
+            (user_id,),
+        ).fetchone()
+        if user is None:
+            db.rollback()
+            raise ValueError("Пользователь не найден. Он должен сначала запустить бота командой /start.")
+        db.execute(
+            """INSERT INTO wallets (account_id, paid_checks, gift_checks, updated_at)
+               VALUES (?, 0, ?, ?)
+               ON CONFLICT(account_id) DO UPDATE SET
+                   gift_checks = wallets.gift_checks + excluded.gift_checks,
+                   updated_at = excluded.updated_at""",
+            (account_id, amount, now),
+        )
+        db.execute(
+            """INSERT INTO wallet_ledger
+               (account_id, entry_type, amount, description, created_at)
+               VALUES (?, 'admin_gift', ?, ?, ?)""",
+            (account_id, amount, clean_reason, now),
+        )
+        balance = db.execute(
+            "SELECT paid_checks, gift_checks FROM wallets WHERE account_id = ?",
+            (account_id,),
+        ).fetchone()
+        db.commit()
+    return {
+        "success": True,
+        "telegram_user_id": user_id,
+        "gifted_checks": amount,
+        "balance": {
+            "paid_checks": balance["paid_checks"],
+            "gift_checks": balance["gift_checks"],
+            "total_checks": balance["paid_checks"] + balance["gift_checks"],
+        },
+    }
+
+
 def adjust_user_wallet(*, email: str, bucket: str, delta: int, reason: str) -> dict[str, Any]:
     normalized_email = email.strip().lower()
     if bucket not in {"paid_checks", "gift_checks"}:

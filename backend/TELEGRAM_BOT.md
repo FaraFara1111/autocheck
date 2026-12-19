@@ -13,6 +13,7 @@ The bot is an additional iPhone-friendly client for AutoCheck. It uses the same 
 ## Implemented bot flow
 
 - Private-chat menu and commands for full report, balance, report history and support; `/id` displays the sender's numeric Telegram ID and `/admin` is restricted to `TELEGRAM_ADMIN_IDS`.
+- The owner-only Telegram admin menu lists registered Telegram users and their shared wallet balances, and grants gift checks by Telegram ID. Grants are transactional and recorded in the wallet ledger.
 - Stable internal Telegram account IDs; account IDs are derived from the verified Telegram sender ID, never accepted from message text.
 - Stars invoice creation is disabled unless `TELEGRAM_FULL_REPORT_PRICE_STARS` is a valid positive integer.
 - Pre-checkout validation checks invoice payload, Telegram user, currency and exact Stars amount.
