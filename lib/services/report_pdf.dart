@@ -156,6 +156,14 @@ class ReportPdfService {
     required String vin,
     required Map<String, dynamic> result,
   }) async {
+    // AntiPerekup already returns the complete, authoritative PDF. Never
+    // rebuild it from AutoCheck's vehicle-only placeholder (empty sections).
+    final providerPdfUrl = result['provider_pdf_url']?.toString().trim();
+    if (providerPdfUrl != null && providerPdfUrl.isNotEmpty) {
+      await shareProviderPdf(providerPdfUrl);
+      return;
+    }
+
     final regular = await PdfGoogleFonts.notoSansRegular();
     final bold = await PdfGoogleFonts.notoSansBold();
     final report = result['report'] is Map ? result['report'] as Map : {};
