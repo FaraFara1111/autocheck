@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from backend import telegram_bot, wallet
+from backend import telegram_bot, wallet, admin
 
 
 class TelegramBotStorageTests(unittest.TestCase):
@@ -224,6 +224,62 @@ class TelegramBotStorageTests(unittest.TestCase):
             ).fetchone()
         self.assertEqual(intent["status"], "pending")
         self.assertIsNone(intent["telegram_charge_id"])
+
+
+    def test_admin_can_list_telegram_users_and_grant_audited_gift_checks(self):
+        account_id = telegram_bot._get_or_create_user(54321, 54321)
+        users = admin.list_telegram_users()
+        self.assertEqual(users["total"], 1)
+        self.assertEqual(users["items"][0]["telegram_user_id"], "54321")
+        self.assertEqual(users["items"][0]["gift_checks"], 0)
+
+        result = admin.grant_telegram_gift(
+            telegram_user_id="54321",
+            amount=2,
+            reason="Тестовое начисление",
+        )
+        self.assertEqual(result["balance"]["gift_checks"], 2)
+        self.assertEqual(result["balance"]["total_checks"], 2)
+        self.assertEqual(wallet.get_wallet_balance(account_id=account_id)["gift_checks"], 2)
+        ledger = wallet.get_wallet_ledger(account_id=account_id)
+        self.assertEqual(ledger[0]["entry_type"], "admin_gift")
+        self.assertEqual(ledger[0]["amount"], 2)
+
+    def test_admin_gift_rejects_unregistered_user_and_invalid_amount(self):
+        with self.assertRaisesRegex(ValueError, "Пользователь не найден"):
+            admin.grant_telegram_gift(telegram_user_id="99999", amount=1)
+        telegram_bot._get_or_create_user(54321, 54321)
+        with self.assertRaisesRegex(ValueError, "от 1 до 10000"):
+            admin.grant_telegram_gift(telegram_user_id="54321", amount=0)
+
+    def test_telegram_admin_menu_and_gift_flow_are_owner_only(self):
+        with patch.dict(os.environ, {"TELEGRAM_ADMIN_IDS": "12345"}):
+            with patch.object(telegram_bot, "send_message") as send:
+                telegram_bot.handle_update({
+                    "message": {"chat": {"id": 12345, "type": "private"},
+                                "from": {"id": 12345}, "text": "/admin"}
+                })
+                self.assertIn("Панель администратора", send.call_args.args[1])
+                self.assertEqual(send.call_args.kwargs["reply_markup"], telegram_bot.ADMIN_MENU)
+
+                telegram_bot.handle_update({
+                    "message": {"chat": {"id": 12345, "type": "private"},
+                                "from": {"id": 12345}, "text": "🎁 Начислить проверки"}
+                })
+                telegram_bot.handle_update({
+                    "message": {"chat": {"id": 12345, "type": "private"},
+                                "from": {"id": 12345}, "text": "12345 1"}
+                })
+                self.assertIn("Проверки начислены", send.call_args.args[1])
+                self.assertEqual(wallet.get_wallet_balance(account_id="telegram:12345")["gift_checks"], 1)
+
+        with patch.dict(os.environ, {"TELEGRAM_ADMIN_IDS": "12345"}):
+            with patch.object(telegram_bot, "send_message") as send:
+                telegram_bot.handle_update({
+                    "message": {"chat": {"id": 99999, "type": "private"},
+                                "from": {"id": 99999}, "text": "👥 Пользователи"}
+                })
+                self.assertEqual(send.call_args.args[1], "Доступ запрещён.")
 
 if __name__ == "__main__":
     unittest.main()
