@@ -540,7 +540,7 @@ def _handle_text(message: dict[str, Any], account_id: str, telegram_user_id: int
             _set_pending_action(telegram_user_id, None)
             send_message(chat_id, "Доступ запрещён.")
             return
-        match = re.fullmatch(r"(\d{1,20})\\s+([1-9]\d{0,3}|10000)", text)
+        match = re.fullmatch(r"(\d{1,20})\s+([1-9]\d{0,3}|10000)", text)
         if not match:
             send_message(chat_id, "Неверный формат. Отправьте: Telegram_ID количество (например, 123456789 1).")
             return
