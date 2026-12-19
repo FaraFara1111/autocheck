@@ -418,12 +418,12 @@ def _handle_text(message: dict[str, Any], account_id: str, telegram_user_id: int
         overview = get_admin_overview()
         send_message(
             chat_id,
-            "🛠 Панель администратора AutoCheck\\n\\n"
-            f"Пользователей: {overview.get('users_total', 0)}\\n"
-            f"Покупных проверок на балансах: {overview.get('paid_checks_available', 0)}\\n"
-            f"Подарочных проверок: {overview.get('gift_checks_available', 0)}\\n"
-            f"Активных промокодов: {overview.get('active_promocodes', 0)}\\n"
-            f"Операций по балансам: {overview.get('wallet_operations', 0)}\\n\\n"
+            "🛠 Панель администратора AutoCheck\n\n"
+            f"Пользователей: {overview.get('users_total', 0)}\n"
+            f"Покупных проверок на балансах: {overview.get('paid_checks_available', 0)}\n"
+            f"Подарочных проверок: {overview.get('gift_checks_available', 0)}\n"
+            f"Активных промокодов: {overview.get('active_promocodes', 0)}\n"
+            f"Операций по балансам: {overview.get('wallet_operations', 0)}\n\n"
             "Выберите действие:",
             reply_markup=ADMIN_MENU,
         )
@@ -444,7 +444,7 @@ def _handle_text(message: dict[str, Any], account_id: str, telegram_user_id: int
                 f"ID: {user['telegram_user_id']} — всего {total} "
                 f"(куплено {user['paid_checks']}, подарено {user['gift_checks']})"
             )
-        send_message(chat_id, "\\n".join(lines), reply_markup=ADMIN_MENU)
+        send_message(chat_id, "\n".join(lines), reply_markup=ADMIN_MENU)
         return
 
     if text == "🎁 Начислить проверки" or text == "/gift":
@@ -454,9 +454,9 @@ def _handle_text(message: dict[str, Any], account_id: str, telegram_user_id: int
         _set_pending_action(telegram_user_id, "admin_gift")
         send_message(
             chat_id,
-            "🎁 Начисление подарочных проверок\\n"
-            "Отправьте Telegram ID пользователя и количество через пробел.\\n"
-            "Например: 123456789 1\\n\\n"
+            "🎁 Начисление подарочных проверок\n"
+            "Отправьте Telegram ID пользователя и количество через пробел.\n"
+            "Например: 123456789 1\n\n"
             "Пользователь должен предварительно запустить бота командой /start.",
             reply_markup=ADMIN_MENU,
         )
@@ -469,11 +469,11 @@ def _handle_text(message: dict[str, Any], account_id: str, telegram_user_id: int
         overview = get_admin_overview()
         send_message(
             chat_id,
-            "📊 Статистика AutoCheck\\n"
-            f"Пользователей: {overview.get('users_total', 0)}\\n"
-            f"Покупных проверок: {overview.get('paid_checks_available', 0)}\\n"
-            f"Подарочных проверок: {overview.get('gift_checks_available', 0)}\\n"
-            f"Промокодов: {overview.get('active_promocodes', 0)}\\n"
+            "📊 Статистика AutoCheck\n"
+            f"Пользователей: {overview.get('users_total', 0)}\n"
+            f"Покупных проверок: {overview.get('paid_checks_available', 0)}\n"
+            f"Подарочных проверок: {overview.get('gift_checks_available', 0)}\n"
+            f"Промокодов: {overview.get('active_promocodes', 0)}\n"
             f"Операций: {overview.get('wallet_operations', 0)}",
             reply_markup=ADMIN_MENU,
         )
@@ -540,7 +540,7 @@ def _handle_text(message: dict[str, Any], account_id: str, telegram_user_id: int
             _set_pending_action(telegram_user_id, None)
             send_message(chat_id, "Доступ запрещён.")
             return
-        match = re.fullmatch(r"(\\d{1,20})\\s+([1-9]\\d{0,3}|10000)", text)
+        match = re.fullmatch(r"(\d{1,20})\\s+([1-9]\d{0,3}|10000)", text)
         if not match:
             send_message(chat_id, "Неверный формат. Отправьте: Telegram_ID количество (например, 123456789 1).")
             return
@@ -556,10 +556,10 @@ def _handle_text(message: dict[str, Any], account_id: str, telegram_user_id: int
         balance = result["balance"]
         send_message(
             chat_id,
-            "✅ Проверки начислены\\n"
-            f"Пользователь: {result['telegram_user_id']}\\n"
-            f"Начислено: {result['gifted_checks']}\\n"
-            f"Подарочный баланс: {balance['gift_checks']}\\n"
+            "✅ Проверки начислены\n"
+            f"Пользователь: {result['telegram_user_id']}\n"
+            f"Начислено: {result['gifted_checks']}\n"
+            f"Подарочный баланс: {balance['gift_checks']}\n"
             f"Всего проверок: {balance['total_checks']}",
             reply_markup=ADMIN_MENU,
         )
