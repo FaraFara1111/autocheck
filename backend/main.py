@@ -4,12 +4,15 @@ from contextlib import asynccontextmanager
 import re
 import time
 import uuid
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote, urlparse
+from urllib.request import Request as UrlRequest, urlopen
 from datetime import datetime
 from collections import defaultdict, deque
 
 
 from fastapi import Depends, FastAPI, HTTPException, Request, status
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -156,6 +159,10 @@ class AdminPromoRequest(BaseModel):
     max_activations: int | None = None
     expires_at: str | None = None
     label: str | None = None
+
+
+class ProviderPdfRequest(BaseModel):
+    url: str
 
 
 class CarRequest(BaseModel):
@@ -386,6 +393,45 @@ def integrations_status():
     """Expose vehicle-data provider readiness without exposing credentials."""
     return {"vehicle_data": get_provider_status()}
 
+@app.get("/reports/provider-pdf")
+def proxy_provider_pdf(url: str):
+    """Fetch a signed AntiPerekup PDF server-side to avoid browser cross-origin failures."""
+    parsed = urlparse(url)
+    if (
+        parsed.scheme != "https"
+        or parsed.hostname != "antiperekup-app.ru"
+        or parsed.path.startswith("/api/b2b/pdf/") is False
+        or parsed.username
+        or parsed.password
+    ):
+        raise HTTPException(status_code=400, detail="Недопустимая ссылка на PDF отчёт")
+
+    request = UrlRequest(url, headers={"Accept": "application/pdf"})
+    try:
+        with urlopen(request, timeout=90) as upstream:
+            content_type = upstream.headers.get("Content-Type", "").lower()
+            if "application/pdf" not in content_type:
+                raise HTTPException(status_code=502, detail="Антиперекуп вернул не PDF документ")
+            pdf_bytes = upstream.read(30 * 1024 * 1024 + 1)
+    except HTTPError as error:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Антиперекуп не смог отдать PDF (HTTP {error.code})",
+        ) from error
+    except (URLError, TimeoutError) as error:
+        raise HTTPException(status_code=502, detail="Не удалось загрузить PDF из Антиперекупа") from error
+
+    if len(pdf_bytes) > 30 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="PDF отчёт превышает допустимый размер")
+    if not pdf_bytes.startswith(b"%PDF-"):
+        raise HTTPException(status_code=502, detail="Антиперекуп вернул повреждённый PDF")
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": 'inline; filename="AutoCheck_report.pdf"'},
+    )
+
+
 @app.post("/check-car")
 def check_car(
     car: CarRequest,
@@ -466,7 +512,7 @@ def check_car_full(
         "plate": provider_result.get("plate") or car.plate,
         "provider": provider_result.get("provider"),
         "provider_price_rub": provider_result.get("price"),
-        "provider_pdf_url": provider_pdf_url,
+        "provider_pdf_url": str(http_request.base_url).rstrip("/") + "/reports/provider-pdf?url=" + quote(provider_pdf_url, safe=""),
         "provider_pdf_url_expires_at": provider_pdf_url_expires_at,
         "report": normalized_report,
         "wallet": charge["balance"],
