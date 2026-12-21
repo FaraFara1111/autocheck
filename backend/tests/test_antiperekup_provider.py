@@ -80,7 +80,7 @@ class AntiperekupProviderTests(unittest.TestCase):
 
         provider._request = request
         from unittest.mock import patch
-        with patch("backend.providers.antiperekup.time.sleep", return_value=None):
+        with patch("time.sleep", return_value=None):
             result = provider._wait_for_result(
                 {"id": "request-1", "status": "queued"},
                 report=True,
