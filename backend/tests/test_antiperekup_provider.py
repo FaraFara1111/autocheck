@@ -2,8 +2,10 @@ import unittest
 
 try:
     from backend.providers.antiperekup import AntiperekupProvider
+    from backend.providers.base import ProviderError
 except ImportError:
     from providers.antiperekup import AntiperekupProvider
+    from providers.base import ProviderError
 
 
 class AntiperekupProviderTests(unittest.TestCase):
@@ -56,6 +58,37 @@ class AntiperekupProviderTests(unittest.TestCase):
         }
         with self.assertRaises(Exception):
             provider.get_report(vin="XTA210990Y2766389")
+
+
+    def test_polling_retries_temporary_network_errors_after_request_creation(self):
+        provider = AntiperekupProvider()
+        provider.api_key = "test-key"
+        provider.poll_interval = 5
+        calls = []
+
+        def request(method, path, payload=None):
+            calls.append((method, path))
+            if len(calls) <= 2:
+                raise ProviderError("Не удалось связаться с API Антиперекуп")
+            return {
+                "id": "request-1",
+                "status": "done",
+                "result": {
+                    "pdf_url": "https://antiperekup-app.ru/api/b2b/pdf/example?sig=abc"
+                },
+            }
+
+        provider._request = request
+        from unittest.mock import patch
+        with patch("backend.providers.antiperekup.time.sleep", return_value=None):
+            result = provider._wait_for_result(
+                {"id": "request-1", "status": "queued"},
+                report=True,
+            )
+
+        self.assertEqual(result["status"], "done")
+        self.assertEqual(len(calls), 3)
+        self.assertTrue(calls[0][1].endswith("/request-1"))
 
     def test_resolves_plate_before_creating_pdf_report(self):
         provider = AntiperekupProvider()
