@@ -5,6 +5,7 @@ The API key is read only from ANTIPEREKUP_API_KEY and must remain server-side.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import time
@@ -14,6 +15,8 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from .base import ProviderError, ProviderNotConfigured, VehicleReportProvider
+
+logger = logging.getLogger(__name__)
 
 API_BASE = "https://antiperekup-app.ru/api/b2b"
 API_HOST = "antiperekup-app.ru"
@@ -30,7 +33,7 @@ class AntiperekupProvider(VehicleReportProvider):
 
     def __init__(self) -> None:
         self.api_key = os.getenv("ANTIPEREKUP_API_KEY", "").strip()
-        self.timeout = max(5, int(os.getenv("ANTIPEREKUP_HTTP_TIMEOUT_SECONDS", "30")))
+        self.timeout = max(5, int(os.getenv("ANTIPEREKUP_HTTP_TIMEOUT_SECONDS", "60")))
         self.report_timeout = max(120, int(os.getenv("ANTIPEREKUP_REPORT_TIMEOUT_SECONDS", "600")))
         self.poll_interval = max(5, int(os.getenv("ANTIPEREKUP_REPORT_POLL_SECONDS", "15")))
 
@@ -73,7 +76,7 @@ class AntiperekupProvider(VehicleReportProvider):
             except Exception:
                 detail = None
             raise ProviderError(f"Антиперекуп вернул HTTP {error.code}" + (f": {detail}" if detail else "")) from error
-        except (URLError, TimeoutError) as error:
+        except (URLError, TimeoutError, OSError) as error:
             raise ProviderError("Не удалось связаться с API Антиперекуп") from error
 
         try:
@@ -118,9 +121,31 @@ class AntiperekupProvider(VehicleReportProvider):
         deadline = time.monotonic() + (self.report_timeout if report else 90)
         interval = self.poll_interval if report else 4
         latest = created
+        consecutive_poll_errors = 0
         while time.monotonic() < deadline:
             time.sleep(interval)
-            latest = self._request("GET", f"/v1/requests/{request_id}")
+            try:
+                latest = self._request("GET", f"/v1/requests/{request_id}")
+            except ProviderError as error:
+                # The POST may already have created and billed the provider request.
+                # A temporary network failure while polling must not immediately turn
+                # a valid request into a failed AutoCheck response. GET is safe to retry.
+                if "Не удалось связаться с API Антиперекуп" not in str(error):
+                    raise
+                consecutive_poll_errors += 1
+                logger.warning(
+                    "antiperekup_poll_transport_error request_id=%s consecutive_failures=%s",
+                    request_id,
+                    consecutive_poll_errors,
+                )
+                if consecutive_poll_errors >= 5:
+                    raise ProviderError(
+                        "Запрос принят Антиперекупом, но временно не удаётся получить его статус. "
+                        "Попробуйте открыть отчёт позже или обратитесь в поддержку."
+                    ) from error
+                continue
+
+            consecutive_poll_errors = 0
             state = latest.get("status")
             if state == "done":
                 return latest
