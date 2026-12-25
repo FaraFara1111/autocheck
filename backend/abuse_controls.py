@@ -102,7 +102,7 @@ def _ensure_storage(db) -> None:
 
 
 def _control_connection(path: str | None = None):
-    return wallet._connect(path=path, timeout=1)
+    return database.connect(sqlite_path=path or wallet.DB_PATH, timeout=1, configure_sqlite=False)
 
 
 @contextmanager
