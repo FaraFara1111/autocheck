@@ -9,7 +9,7 @@ from __future__ import annotations
 import argparse
 import os
 import sqlite3
-from collections import defaultdict, deque
+from collections import defaultdict
 from pathlib import Path
 
 import psycopg
@@ -52,7 +52,7 @@ def migrate(sqlite_path: Path, database_url: str) -> dict[str, int]:
         raise FileNotFoundError(f"SQLite source database not found: {sqlite_path}")
     source = sqlite3.connect(sqlite_path)
     source.row_factory = sqlite3.Row
-    target = psycopg.connect(database_url)
+    target = psycopg.connect(database_url, autocommit=True)
     try:
         existing = target.execute(
             "SELECT table_name FROM information_schema.tables "
