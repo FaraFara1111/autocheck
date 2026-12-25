@@ -14,13 +14,15 @@ from typing import Any
 try:
     import psycopg
     from psycopg.rows import dict_row
+    from psycopg.pq import TransactionStatus
 except ImportError:  # SQLite-only local environments may omit the PG driver.
     psycopg = None
     dict_row = None
+    TransactionStatus = None
 
-DATABASE_ERRORS: tuple[type[BaseException], ...] = (sqlite3.Error,)
+DATABASE_ERRORS: tuple[type[BaseException], ...] = (sqlite3.Error, OSError)
 if psycopg is not None:
-    DATABASE_ERRORS = (sqlite3.Error, psycopg.Error)
+    DATABASE_ERRORS = (sqlite3.Error, psycopg.Error, OSError)
 
 
 def configured_backend() -> str:
@@ -72,14 +74,12 @@ class PostgresConnection:
                 self.execute(statement)
 
     def commit(self) -> None:
-        if not self._connection.autocommit:
-            self._connection.commit()
-        else:
-            # Explicit BEGIN starts a transaction even with autocommit enabled.
-            self._connection.commit()
+        if self._connection.info.transaction_status != TransactionStatus.IDLE:
+            self._connection.execute("COMMIT")
 
     def rollback(self) -> None:
-        self._connection.rollback()
+        if self._connection.info.transaction_status != TransactionStatus.IDLE:
+            self._connection.execute("ROLLBACK")
 
     def close(self) -> None:
         self._connection.close()
