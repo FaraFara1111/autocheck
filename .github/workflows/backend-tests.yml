@@ -6,6 +6,7 @@ on:
       - main
       - fix/short-check-abuse-controls
       - fix/full-report-idempotency-v2
+      - feature/payanyway-assistant-v1
     types:
       - opened
       - synchronize
