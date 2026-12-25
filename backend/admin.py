@@ -67,7 +67,7 @@ def adjust_user_wallet(*, email: str, bucket: str, delta: int, reason: str) -> d
     with _connect() as db:
         db.execute("BEGIN IMMEDIATE")
         account = db.execute(
-            "SELECT account_id, email FROM accounts WHERE email = ? COLLATE NOCASE",
+            "SELECT account_id, email FROM accounts WHERE email = ?",
             (normalized_email,),
         ).fetchone()
         if account is None:
