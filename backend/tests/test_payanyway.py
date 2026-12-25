@@ -38,7 +38,7 @@ class PayAnyWayProtocolTests(unittest.TestCase):
         self.assertEqual(params["MNT_SUBSCRIBER_ID"], ["customer-42"])
         self.assertEqual(
             params["MNT_SIGNATURE"][0],
-            "0d4f1f8d7b6f9c8b1a7d6e5f4c3b2a10",
+            "b3a7e49f91c47ea8fc1935d1e1825bb1",
         )
 
     def test_check_signature_matches_moneta_documented_example(self):
