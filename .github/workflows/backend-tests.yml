@@ -22,8 +22,6 @@ permissions:
 jobs:
   backend-tests:
     runs-on: ubuntu-latest
-    env:
-      AUTOCHECK_TEST_POSTGRES_URL: postgresql://postgres:postgres@localhost:5432/autocheck_test
     services:
       postgres:
         image: postgres:16
@@ -58,6 +56,8 @@ jobs:
         run: python -m unittest discover -s backend/tests -v
 
       - name: Run PostgreSQL integration tests
+        env:
+          AUTOCHECK_TEST_POSTGRES_URL: postgresql://postgres:postgres@localhost:5432/autocheck_test
         run: python -m unittest backend.tests.test_postgres_integration -v
 
       - name: Compile backend modules
