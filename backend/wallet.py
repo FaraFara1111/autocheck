@@ -9,6 +9,11 @@ import hashlib
 import os
 import secrets
 import sqlite3
+
+try:
+    from . import database
+except ImportError:
+    import database
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -17,13 +22,9 @@ DEFAULT_DB_PATH = Path(__file__).resolve().parent / "autocheck.sqlite3"
 DB_PATH = Path(os.getenv("AUTOCHECK_DB_PATH", str(DEFAULT_DB_PATH)))
 
 
-def _connect() -> sqlite3.Connection:
-    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    connection = sqlite3.connect(DB_PATH, timeout=15, isolation_level=None)
-    connection.row_factory = sqlite3.Row
-    connection.execute("PRAGMA foreign_keys = ON")
-    connection.execute("PRAGMA journal_mode = WAL")
-    return connection
+def _connect(*, path: str | Path | None = None, timeout: int = 15):
+    """Open the configured shared database (SQLite locally, PostgreSQL in production)."""
+    return database.connect(sqlite_path=path or DB_PATH, timeout=timeout)
 
 
 def initialize_wallet_storage() -> None:
