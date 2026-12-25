@@ -52,6 +52,14 @@ def migrate(sqlite_path: Path, database_url: str) -> dict[str, int]:
         raise FileNotFoundError(f"SQLite source database not found: {sqlite_path}")
     source = sqlite3.connect(sqlite_path)
     source.row_factory = sqlite3.Row
+    integrity = source.execute("PRAGMA integrity_check").fetchone()[0]
+    if integrity != "ok":
+        source.close()
+        raise RuntimeError(f"SQLite integrity check failed: {integrity}")
+    foreign_key_errors = source.execute("PRAGMA foreign_key_check").fetchall()
+    if foreign_key_errors:
+        source.close()
+        raise RuntimeError("SQLite foreign-key check failed; refusing migration")
     target = psycopg.connect(database_url, autocommit=True)
     try:
         existing = target.execute(
