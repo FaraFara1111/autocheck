@@ -54,31 +54,49 @@ def _md5(parts: list[str]) -> str:
     return hashlib.md5("".join(parts).encode("utf-8")).hexdigest()
 
 
-def create_payment_url(*, config: PayAnyWayConfig, transaction_id: str,
-                        amount: str | int | Decimal, subscriber_id: str | None = None,
-                        description: str = "Полный отчёт AutoCheck",
-                        success_url: str | None = None,
-                        fail_url: str | None = None) -> str:
+def create_payment_url(
+    *,
+    config: PayAnyWayConfig,
+    transaction_id: str,
+    amount: str | int | Decimal,
+    subscriber_id: str | None = None,
+    description: str = "Полный отчёт AutoCheck",
+    success_url: str | None = None,
+    fail_url: str | None = None,
+) -> str:
     """Create a payment URL for an already-persisted pending order."""
     transaction_id = str(transaction_id).strip()
-    subscriber_id = str(subscriber_id).strip()
+    subscriber = str(subscriber_id).strip() if subscriber_id is not None else ""
     if not transaction_id or len(transaction_id) > 255:
         raise PayAnyWayError("Invalid transaction ID")
-    if not subscriber_id or len(subscriber_id) > 255:
+    if subscriber_id is not None and (not subscriber or len(subscriber) > 255):
         raise PayAnyWayError("Invalid subscriber ID")
     if not description or len(description) > 500:
         raise PayAnyWayError("Invalid payment description")
+
     formatted_amount = _amount(amount)
-    signature = _md5([
-        config.merchant_id, transaction_id, formatted_amount, "RUB",
-        subscriber_id, config.test_mode, config.integrity_code,
-    ])
-    params = [
-        ("MNT_ID", config.merchant_id), ("MNT_AMOUNT", formatted_amount),
-        ("MNT_TRANSACTION_ID", transaction_id), ("MNT_CURRENCY_CODE", "RUB"),
-        ("MNT_TEST_MODE", config.test_mode), ("MNT_DESCRIPTION", description),
-        ("MNT_SUBSCRIBER_ID", subscriber_id), ("MNT_SIGNATURE", signature),
+    signature_parts = [
+        config.merchant_id,
+        transaction_id,
+        formatted_amount,
+        "RUB",
     ]
+    if subscriber:
+        signature_parts.append(subscriber)
+    signature_parts.extend([config.test_mode, config.integrity_code])
+    signature = _md5(signature_parts)
+
+    params = [
+        ("MNT_ID", config.merchant_id),
+        ("MNT_AMOUNT", formatted_amount),
+        ("MNT_TRANSACTION_ID", transaction_id),
+        ("MNT_CURRENCY_CODE", "RUB"),
+        ("MNT_TEST_MODE", config.test_mode),
+        ("MNT_DESCRIPTION", description),
+        ("MNT_SIGNATURE", signature),
+    ]
+    if subscriber:
+        params.append(("MNT_SUBSCRIBER_ID", subscriber))
     if success_url:
         params.append(("MNT_SUCCESS_URL", success_url))
     if fail_url:
@@ -86,19 +104,29 @@ def create_payment_url(*, config: PayAnyWayConfig, transaction_id: str,
     return f"{ASSISTANT_URL}?{urlencode(params)}"
 
 
-def _notification_signature(payload: dict[str, str], config: PayAnyWayConfig,
-                            *, check: bool) -> str:
-    command = payload.get("MNT_COMMAND", "") if check else ""
-    fields = [
-        command, payload.get("MNT_ID", ""),
+def _notification_signature(
+    payload: dict[str, str],
+    config: PayAnyWayConfig,
+    *,
+    check: bool,
+) -> str:
+    fields = []
+    if check:
+        fields.append(payload.get("MNT_COMMAND", ""))
+    fields.extend([
+        payload.get("MNT_ID", ""),
         payload.get("MNT_TRANSACTION_ID", ""),
-        payload.get("MNT_OPERATION_ID", ""), payload.get("MNT_AMOUNT", ""),
+        payload.get("MNT_OPERATION_ID", ""),
+        payload.get("MNT_AMOUNT", ""),
         payload.get("MNT_CURRENCY_CODE", ""),
-        payload.get("MNT_SUBSCRIBER_ID", ""),
-        payload.get("MNT_TEST_MODE", ""), config.integrity_code,
-    ]
-    if not check:
-        fields = fields[1:]
+    ])
+    subscriber = payload.get("MNT_SUBSCRIBER_ID")
+    if subscriber:
+        fields.append(subscriber)
+    fields.extend([
+        payload.get("MNT_TEST_MODE", ""),
+        config.integrity_code,
+    ])
     return _md5(fields)
 
 
@@ -112,9 +140,13 @@ def verify_check_request(payload: dict[str, str], config: PayAnyWayConfig) -> bo
     )
 
 
-def verify_pay_notification(*, payload: dict[str, str], config: PayAnyWayConfig,
-                             expected_transaction_id: str,
-                             expected_amount: str | int | Decimal) -> dict[str, str]:
+def verify_pay_notification(
+    *,
+    payload: dict[str, str],
+    config: PayAnyWayConfig,
+    expected_transaction_id: str,
+    expected_amount: str | int | Decimal,
+) -> dict[str, str]:
     """Verify Pay URL callback against the pending order's ID and exact amount.
 
     The caller must atomically mark the order paid and credit the wallet.
@@ -138,13 +170,26 @@ def verify_pay_notification(*, payload: dict[str, str], config: PayAnyWayConfig,
     operation_id = str(payload.get("MNT_OPERATION_ID", "")).strip()
     if not operation_id:
         raise PayAnyWayError("Missing PayAnyWay operation ID")
-    return {"transaction_id": str(expected_transaction_id),
-            "operation_id": operation_id, "amount": received_amount,
-            "currency": "RUB", "test_mode": config.test_mode}
+    return {
+        "transaction_id": str(expected_transaction_id),
+        "operation_id": operation_id,
+        "amount": received_amount,
+        "currency": "RUB",
+        "test_mode": config.test_mode,
+    }
 
 
-def response_signature(*, result_code: str, merchant_id: str,
-                       transaction_id: str, config: PayAnyWayConfig) -> str:
+def response_signature(
+    *,
+    result_code: str,
+    merchant_id: str,
+    transaction_id: str,
+    config: PayAnyWayConfig,
+) -> str:
     """Signature used in XML acknowledgements for Check and Pay URL."""
-    return _md5([str(result_code), str(merchant_id), str(transaction_id),
-                 config.integrity_code])
+    return _md5([
+        str(result_code),
+        str(merchant_id),
+        str(transaction_id),
+        config.integrity_code,
+    ])
