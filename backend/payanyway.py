@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from urllib.parse import urlencode
 
-ASSISTANT_URL = "https://payanyway.ru/assistant.htm"
+ASSISTANT_URL = "https://www.payanyway.ru/assistant.htm"
 
 
 class PayAnyWayError(ValueError):
@@ -55,7 +55,7 @@ def _md5(parts: list[str]) -> str:
 
 
 def create_payment_url(*, config: PayAnyWayConfig, transaction_id: str,
-                        amount: str | int | Decimal, subscriber_id: str,
+                        amount: str | int | Decimal, subscriber_id: str | None = None,
                         description: str = "Полный отчёт AutoCheck",
                         success_url: str | None = None,
                         fail_url: str | None = None) -> str:
