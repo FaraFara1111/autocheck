@@ -132,7 +132,12 @@ def _notification_signature(
 
 def verify_check_request(payload: dict[str, str], config: PayAnyWayConfig) -> bool:
     """Verify Check URL signature; the caller must additionally load its order."""
-    if payload.get("MNT_COMMAND") != "CHECK" or payload.get("MNT_ID") != config.merchant_id:
+    if (
+        payload.get("MNT_COMMAND") != "CHECK"
+        or payload.get("MNT_ID") != config.merchant_id
+        or payload.get("MNT_CURRENCY_CODE") != "RUB"
+        or payload.get("MNT_TEST_MODE") != config.test_mode
+    ):
         return False
     signature = str(payload.get("MNT_SIGNATURE", "")).lower()
     return bool(signature) and hmac.compare_digest(
