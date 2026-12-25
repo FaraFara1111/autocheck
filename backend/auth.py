@@ -40,7 +40,7 @@ def initialize_auth_storage() -> None:
             """
             CREATE TABLE IF NOT EXISTS accounts (
                 account_id TEXT PRIMARY KEY,
-                email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                email TEXT NOT NULL UNIQUE,
                 password_hash TEXT NOT NULL,
                 password_salt TEXT NOT NULL,
                 created_at TEXT NOT NULL
@@ -98,7 +98,7 @@ def register_account(*, email: str, password: str) -> dict[str, Any]:
     with _connect() as db:
         db.execute("BEGIN IMMEDIATE")
         existing = db.execute(
-            "SELECT 1 FROM accounts WHERE email = ? COLLATE NOCASE",
+            "SELECT 1 FROM accounts WHERE email = ?",
             (normalized_email,),
         ).fetchone()
         if existing:
@@ -120,7 +120,7 @@ def login_account(*, email: str, password: str) -> dict[str, Any]:
 
     with _connect() as db:
         row = db.execute(
-            "SELECT account_id, email, password_hash, password_salt FROM accounts WHERE email = ? COLLATE NOCASE",
+            "SELECT account_id, email, password_hash, password_salt FROM accounts WHERE email = ?",
             (normalized_email,),
         ).fetchone()
         if row is None:

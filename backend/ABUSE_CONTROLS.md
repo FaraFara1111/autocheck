@@ -15,7 +15,9 @@ Set these variables on the backend host:
 | `AUTOCHECK_PROVIDER_DAILY_BUDGET_RUB` | `100.00` | Maximum reserved/settled provider spend per UTC day. |
 | `AUTOCHECK_PROVIDER_TOTAL_BUDGET_RUB` | `1000.00` | Cumulative spend ceiling stored in the database; it does not reset daily. Increase deliberately to authorize a larger lifetime budget. |
 | `AUTOCHECK_TRUSTED_PROXIES` | empty | Comma-separated proxy IPs/CIDRs allowed to supply `X-Forwarded-For`. Keep empty for direct connections. |
-| `AUTOCHECK_DB_PATH` | `backend/autocheck.sqlite3` | Existing persistent SQLite database path used for atomic counters and wallet storage. |
+| `AUTOCHECK_DB_PATH` | `backend/autocheck.sqlite3` | SQLite database path used while `AUTOCHECK_DATABASE_BACKEND=sqlite`. |
+| `AUTOCHECK_DATABASE_BACKEND` | `sqlite` | Set to `postgres` only after a verified migration to the shared PostgreSQL database. |
+| `DATABASE_URL` | unset | Required connection URL when `AUTOCHECK_DATABASE_BACKEND=postgres`; keep it in the host's secret environment, never in source control. |
 
 Budgets use the provider's reported amount when it is valid, but never settle
 below the configured reservation. If the provider price is omitted or
@@ -27,7 +29,7 @@ call.
 
 ## Monitoring and recovery
 
-The primary SQLite database is the sole source of truth for reservations and
+The selected primary database is the sole source of truth for reservations and
 completed responses. Each new reservation has a 120-second execution lease.
 While that lease is active, a duplicate request with the same idempotency key
 returns HTTP 409 (still running). If the lease expires without a saved result,
@@ -51,15 +53,7 @@ daily and cumulative ceilings in `AUTOCHECK_PROVIDER_DAILY_BUDGET_RUB` and
 
 ## Deployment topology and proxies
 
-SQLite `BEGIN IMMEDIATE` serializes rate-limit and budget reservations across
-worker processes that share the same local persistent database file. It
-survives application restarts. This is safe for multiple workers on one host,
-not for multiple hosts/replicas with independent databases or a network-mounted
-SQLite file. Before horizontal scaling, move wallet and abuse-control tables
-together to PostgreSQL (or another transactional shared database); do not
-deploy replicas with separate SQLite files and assume their limits are global.
-Losing/restoring an older database also restores older counters and budget
-state, so protect and monitor backups.
+The SQLite backend uses `BEGIN IMMEDIATE` to serialize reservations across workers sharing one local persistent database file. The PostgreSQL adapter uses a transaction-scoped advisory lock to preserve the same serialized-write behavior across replicas. PostgreSQL remains opt-in: first stop writes, take and verify a SQLite backup, run `python -m backend.migrate_sqlite_to_postgres --sqlite-path <backup.sqlite3>` with `DATABASE_URL` pointing to an empty PostgreSQL schema, inspect the printed row counts, then set `AUTOCHECK_DATABASE_BACKEND=postgres` in the deployment environment. Do not point the live app at an empty PostgreSQL database or run the migration against a non-empty schema. Keep the SQLite backup until production smoke tests and balance reconciliation are complete. Losing/restoring an older database also restores older counters and budget state, so protect and monitor backups.
 
 Only configure proxy CIDRs that are under operator control. The proxy must
 overwrite or correctly append `X-Forwarded-For`; the application ignores

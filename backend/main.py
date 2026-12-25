@@ -5,9 +5,11 @@ import os
 import re
 import uuid
 from datetime import datetime
+from html import escape as xml_escape
+from urllib.parse import parse_qs
 
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, field_validator, model_validator
@@ -62,6 +64,14 @@ try:
     )
     from .wallet import get_wallet_balance, get_wallet_ledger, redeem_promo_code
     from .admin import get_admin_overview, list_users, adjust_user_wallet, admin_create_promo
+
+    from .payanyway import (
+        PayAnyWayConfig, PayAnyWayError, create_payment_url,
+        verify_check_request, verify_pay_notification, response_signature,
+    )
+    from .payment_orders import (
+        create_payment_order, get_payment_order, settle_payment_order,
+    )
 except ImportError:
     # Also supports running Uvicorn from inside the backend folder.
     from abuse_controls import (
@@ -113,6 +123,14 @@ except ImportError:
     )
     from wallet import get_wallet_balance, get_wallet_ledger, redeem_promo_code
     from admin import get_admin_overview, list_users, adjust_user_wallet, admin_create_promo
+
+    from payanyway import (
+        PayAnyWayConfig, PayAnyWayError, create_payment_url,
+        verify_check_request, verify_pay_notification, response_signature,
+    )
+    from payment_orders import (
+        create_payment_order, get_payment_order, settle_payment_order,
+    )
 
 app = FastAPI(
     title="AutoCheck API",
@@ -557,6 +575,136 @@ def check_car(
             ),
         ) from error
     return saved["response"]
+
+
+
+def _payanyway_enabled() -> bool:
+    return os.getenv("PAYANYWAY_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _payanyway_config() -> PayAnyWayConfig:
+    if not _payanyway_enabled():
+        raise PayAnyWayError("Приём платежей временно отключён")
+    return PayAnyWayConfig.from_env()
+
+
+async def _payanyway_payload(request: Request) -> dict[str, str]:
+    payload = dict(request.query_params)
+    raw = (await request.body()).decode("utf-8", errors="replace")
+    if raw:
+        for key, values in parse_qs(raw, keep_blank_values=True).items():
+            if values:
+                payload[key] = values[-1]
+    return payload
+
+
+def _payanyway_xml(*, config: PayAnyWayConfig, transaction_id: str,
+                   result_code: str, amount: str = "", description: str = "") -> Response:
+    signature = response_signature(
+        result_code=result_code,
+        merchant_id=config.merchant_id,
+        transaction_id=transaction_id,
+        config=config,
+    )
+    xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<MNT_RESPONSE>'
+        f'<MNT_ID>{xml_escape(config.merchant_id)}</MNT_ID>'
+        f'<MNT_TRANSACTION_ID>{xml_escape(transaction_id)}</MNT_TRANSACTION_ID>'
+        f'<MNT_RESULT_CODE>{xml_escape(result_code)}</MNT_RESULT_CODE>'
+        f'<MNT_DESCRIPTION>{xml_escape(description)}</MNT_DESCRIPTION>'
+        + (f'<MNT_AMOUNT>{xml_escape(amount)}</MNT_AMOUNT>' if amount else '')
+        + f'<MNT_SIGNATURE>{signature}</MNT_SIGNATURE>'
+        '</MNT_RESPONSE>'
+    )
+    return Response(content=xml, media_type="application/xml; charset=utf-8")
+
+
+@app.post("/payments/payanyway/create")
+def create_payanyway_checkout(account=Depends(current_account)):
+    """Create a durable 180 RUB order before redirecting the customer to MONETA."""
+    try:
+        config = _payanyway_config()
+        order = create_payment_order(account_id=account["account_id"])
+        payment_url = create_payment_url(
+            config=config,
+            transaction_id=order["transaction_id"],
+            amount=order["amount"],
+            subscriber_id=account["account_id"],
+            description="Полный отчёт AutoCheck",
+        )
+    except PayAnyWayError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+    except Exception as error:
+        logger.exception("Could not create PayAnyWay order")
+        raise HTTPException(status_code=503, detail="Не удалось создать заказ на оплату") from error
+    return {"order": order, "payment_url": payment_url}
+
+
+@app.api_route("/payments/payanyway/check", methods=["GET", "POST"])
+async def payanyway_check(request: Request):
+    """MONETA Check URL: only existing pending orders may proceed to payment."""
+    try:
+        config = _payanyway_config()
+        payload = await _payanyway_payload(request)
+        transaction_id = str(payload.get("MNT_TRANSACTION_ID", "")).strip()
+        if not verify_check_request(payload, config):
+            return _payanyway_xml(config=config, transaction_id=transaction_id,
+                                   result_code="500", description="Invalid request signature")
+        order = get_payment_order(transaction_id)
+        if order is None or order["currency"] != "RUB":
+            return _payanyway_xml(config=config, transaction_id=transaction_id,
+                                   result_code="500", description="Order not found")
+        if order["status"] == "paid":
+            return _payanyway_xml(config=config, transaction_id=transaction_id,
+                                   result_code="200", amount="180.00", description="Order paid")
+        if order["status"] != "pending":
+            return _payanyway_xml(config=config, transaction_id=transaction_id,
+                                   result_code="500", description="Order is not active")
+        supplied_amount = payload.get("MNT_AMOUNT")
+        if supplied_amount:
+            try:
+                if float(supplied_amount) != 180.0:
+                    return _payanyway_xml(config=config, transaction_id=transaction_id,
+                                           result_code="500", description="Amount mismatch")
+            except ValueError:
+                return _payanyway_xml(config=config, transaction_id=transaction_id,
+                                       result_code="500", description="Invalid amount")
+        return _payanyway_xml(config=config, transaction_id=transaction_id,
+                               result_code="402", amount="180.00", description="Order created, but not paid")
+    except PayAnyWayError:
+        # Keep the integration closed when it is disabled or misconfigured.
+        return Response(content="FAIL", status_code=503, media_type="text/plain")
+
+
+@app.api_route("/payments/payanyway/notify", methods=["GET", "POST"])
+async def payanyway_notify(request: Request):
+    """MONETA Pay URL: verify exact order, amount and signature before crediting."""
+    try:
+        config = _payanyway_config()
+        payload = await _payanyway_payload(request)
+        transaction_id = str(payload.get("MNT_TRANSACTION_ID", "")).strip()
+        order = get_payment_order(transaction_id)
+        if order is None:
+            return Response(content="FAIL", status_code=402, media_type="text/plain")
+        verified = verify_pay_notification(
+            payload=payload,
+            config=config,
+            expected_transaction_id=transaction_id,
+            expected_amount="180.00",
+        )
+        settle_payment_order(
+            transaction_id=transaction_id,
+            operation_id=verified["operation_id"],
+        )
+        return _payanyway_xml(config=config, transaction_id=transaction_id,
+                               result_code="200", amount="180.00", description="Order paid")
+    except (PayAnyWayError, ValueError) as error:
+        logger.warning("Rejected PayAnyWay payment notification: %s", error)
+        return Response(content="FAIL", status_code=402, media_type="text/plain")
+    except Exception:
+        logger.exception("PayAnyWay payment settlement failed")
+        return Response(content="FAIL", status_code=500, media_type="text/plain")
 
 
 class ReportKeyPreparation(CarRequest):

@@ -55,7 +55,8 @@ def _process_limiter_worker(db_path, barrier, results, now):
             except controls.RateLimitExceeded:
                 results.put(0)
     except Exception as error:
-        results.put(f"ERROR: {error}")
+        import traceback
+        results.put(f"ERROR: {error}\n{traceback.format_exc()}")
 
 
 class AbuseControlTests(unittest.TestCase):
@@ -161,7 +162,13 @@ raise SystemExit(1)
             process.join(timeout=20)
             self.assertEqual(process.exitcode, 0)
 
-        outcomes = [results.get(timeout=2) for _ in range(20)]
+        outcomes = []
+        for _ in range(20):
+            try:
+                outcomes.append(results.get(timeout=2))
+            except Exception:
+                break
+        self.assertEqual(len(outcomes), 20, f"Missing worker results: {outcomes}")
         self.assertFalse(any(isinstance(result, str) for result in outcomes), outcomes)
         self.assertEqual(sum(outcomes), 7)
 

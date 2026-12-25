@@ -4,7 +4,10 @@ from __future__ import annotations
 import hashlib
 import ipaddress
 import os
-import sqlite3
+try:
+    from . import database
+except ImportError:
+    import database
 import threading
 import time
 from contextlib import contextmanager
@@ -99,13 +102,7 @@ def _ensure_storage(db) -> None:
 
 
 def _control_connection(path: str | None = None):
-    database_path = str(path or wallet.DB_PATH)
-    if database_path != ":memory:":
-        wallet.DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    db = sqlite3.connect(database_path, timeout=1, isolation_level=None)
-    db.row_factory = sqlite3.Row
-    db.execute("PRAGMA busy_timeout = 1000")
-    return db
+    return database.connect(sqlite_path=path or wallet.DB_PATH, timeout=1, configure_sqlite=False)
 
 
 @contextmanager
@@ -134,7 +131,7 @@ def _database_call(callback):
                             raise
                         _READY_DATABASES.add(database_path)
             return callback(db)
-    except (sqlite3.Error, OSError) as error:
+    except database.DATABASE_ERRORS as error:
         raise AbuseControlStorageError(
             "Хранилище ограничений временно недоступно"
         ) from error

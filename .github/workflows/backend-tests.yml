@@ -6,6 +6,7 @@ on:
       - main
       - fix/short-check-abuse-controls
       - fix/full-report-idempotency-v2
+      - feature/payanyway-assistant-v1
     types:
       - opened
       - synchronize
@@ -22,6 +23,20 @@ permissions:
 jobs:
   backend-tests:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: autocheck_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d autocheck_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -40,6 +55,11 @@ jobs:
 
       - name: Run backend unit tests
         run: python -m unittest discover -s backend/tests -v
+
+      - name: Run PostgreSQL integration tests
+        env:
+          AUTOCHECK_TEST_POSTGRES_URL: postgresql://postgres:postgres@localhost:5432/autocheck_test
+        run: python -m unittest backend.tests.test_postgres_integration -v
 
       - name: Compile backend modules
         run: python -m compileall -q backend
