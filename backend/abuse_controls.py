@@ -131,7 +131,7 @@ def _database_call(callback):
                             raise
                         _READY_DATABASES.add(database_path)
             return callback(db)
-    except (*database.DATABASE_ERRORS, OSError) as error:
+    except database.DATABASE_ERRORS as error:
         raise AbuseControlStorageError(
             "Хранилище ограничений временно недоступно"
         ) from error
