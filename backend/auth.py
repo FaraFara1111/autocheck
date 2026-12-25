@@ -120,7 +120,7 @@ def login_account(*, email: str, password: str) -> dict[str, Any]:
 
     with _connect() as db:
         row = db.execute(
-            "SELECT account_id, email, password_hash, password_salt FROM accounts WHERE email = ? COLLATE NOCASE",
+            "SELECT account_id, email, password_hash, password_salt FROM accounts WHERE email = ?",
             (normalized_email,),
         ).fetchone()
         if row is None:
