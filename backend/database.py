@@ -98,7 +98,7 @@ class PostgresConnection:
         return False
 
 
-def connect(*, sqlite_path: str | Path, timeout: int = 15):
+def connect(*, sqlite_path: str | Path, timeout: int = 15, configure_sqlite: bool = True):
     backend = configured_backend()
     if backend == "postgres":
         return PostgresConnection(__import__("os").environ["DATABASE_URL"].strip())
@@ -106,8 +106,11 @@ def connect(*, sqlite_path: str | Path, timeout: int = 15):
     path.parent.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(path, timeout=timeout, isolation_level=None)
     connection.row_factory = sqlite3.Row
-    connection.execute("PRAGMA foreign_keys = ON")
-    connection.execute("PRAGMA journal_mode = WAL")
+    if configure_sqlite:
+        connection.execute("PRAGMA foreign_keys = ON")
+        connection.execute("PRAGMA journal_mode = WAL")
+    else:
+        connection.execute("PRAGMA busy_timeout = 1000")
     return connection
 
 
