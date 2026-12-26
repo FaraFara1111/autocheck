@@ -106,6 +106,7 @@ class DatabaseAdapterTests(unittest.TestCase):
 
         from backend.auth import register_account
         from backend.admin import adjust_user_wallet, get_admin_overview
+        from backend.payment_orders import create_payment_order, settle_payment_order
         from backend.wallet import (
             create_promo_code, redeem_promo_code, get_wallet_balance,
             reserve_daily_short_check, release_daily_short_check,
@@ -122,6 +123,35 @@ class DatabaseAdapterTests(unittest.TestCase):
         with patch.dict(os.environ, {"DATABASE_URL": database_url}):
             account = register_account(email=email, password="correct-horse-battery")
             account_id = account["account_id"]
+
+            payment_order = create_payment_order(account_id=account_id)
+            first_settlement = settle_payment_order(
+                transaction_id=payment_order["transaction_id"],
+                operation_id=f"moneta-pg-{suffix}",
+            )
+            duplicate_settlement = settle_payment_order(
+                transaction_id=payment_order["transaction_id"],
+                operation_id=f"moneta-pg-{suffix}",
+            )
+            self.assertFalse(first_settlement["already_paid"])
+            self.assertTrue(duplicate_settlement["already_paid"])
+            self.assertEqual(
+                get_wallet_balance(account_id=account_id)["paid_checks"], 1
+            )
+            from backend.wallet import _connect
+            with _connect() as db:
+                payment_ledger_count = db.execute(
+                    """SELECT COUNT(*) AS count FROM wallet_ledger
+                       WHERE account_id = ? AND entry_type = 'payment_purchase'""",
+                    (account_id,),
+                ).fetchone()["count"]
+                accounting_count = db.execute(
+                    """SELECT COUNT(*) AS count FROM payment_accounting
+                       WHERE transaction_id = ?""",
+                    (payment_order["transaction_id"],),
+                ).fetchone()["count"]
+            self.assertEqual(payment_ledger_count, 1)
+            self.assertEqual(accounting_count, 1)
 
             adjusted = adjust_user_wallet(
                 email=email.upper(), bucket="paid_checks", delta=2,
