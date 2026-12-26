@@ -51,7 +51,7 @@ try:
         acknowledge_report_idempotency_key,
         release_report_request,
     )
-    from .providers import get_provider, get_provider_status
+    from .providers import get_provider, get_full_report_provider, get_provider_status
     from .providers.base import ProviderError, ProviderNotConfigured
     from .wallet_charges import consume_check, reserve_check
     from .vin_decoder import decode_vin_with_nhtsa
@@ -110,7 +110,7 @@ except ImportError:
         acknowledge_report_idempotency_key,
         release_report_request,
     )
-    from providers import get_provider, get_provider_status
+    from providers import get_provider, get_full_report_provider, get_provider_status
     from providers.base import ProviderError, ProviderNotConfigured
     from wallet_charges import consume_check, reserve_check
     from vin_decoder import decode_vin_with_nhtsa
@@ -913,42 +913,58 @@ def check_car_full(
         )
 
     try:
-        provider = get_provider()
+        provider = get_full_report_provider()
         if provider is None:
-            raise ProviderNotConfigured("Источник автомобильных данных не выбран")
+            raise ProviderNotConfigured("Источник полного отчёта не выбран")
         provider_result = provider.get_report(vin=car.vin, plate=car.plate)
     except ValueError as error:
         raise_terminal_failure(400, str(error))
     except ProviderError as error:
         raise_terminal_failure(502, str(error))
-    except Exception as error:
+    except Exception:
         detail = "Не удалось получить полный отчёт от поставщика данных"
         raise_terminal_failure(502, detail)
 
-    report_data = provider_result.get("report") if isinstance(provider_result, dict) else None
-    if not has_meaningful_report_data(report_data):
-        detail = "Поставщик не вернул содержательные данные отчёта; проверка не списана"
-        raise_terminal_failure(502, detail)
-
+    provider_pdf_url = None
+    provider_pdf_url_expires_at = None
     try:
-        normalized_report = normalize_apipoint_report(
-            report_data,
-            vin=provider_result.get("vin") or car.vin,
-            plate=provider_result.get("plate") or car.plate,
-        )
+        if getattr(provider, "name", "") == "antiperekup":
+            vehicle = provider_result.get("vehicle")
+            provider_pdf_url = provider_result.get("pdf_url")
+            provider_pdf_url_expires_at = provider_result.get("pdf_url_expires_at")
+            if not isinstance(vehicle, dict) or not provider_pdf_url:
+                raise ValueError("Антиперекуп не вернул готовый PDF полного отчёта")
+            normalized_report = {
+                "vehicle": vehicle,
+                "sections": {},
+                "generated_at": datetime.now().astimezone().isoformat(),
+                "provider_report_id": provider_result.get("request_id"),
+                "pdf_available_until": provider_result.get("pdf_available_until"),
+            }
+        else:
+            report_data = provider_result.get("report") if isinstance(provider_result, dict) else None
+            if not has_meaningful_report_data(report_data):
+                raise ValueError("Поставщик не вернул содержательные данные отчёта")
+            normalized_report = normalize_apipoint_report(
+                report_data,
+                vin=provider_result.get("vin") or car.vin,
+                plate=provider_result.get("plate") or car.plate,
+            )
         response = {
             "status": "full",
             "vin": provider_result.get("vin") or car.vin,
             "plate": provider_result.get("plate") or car.plate,
             "provider": provider_result.get("provider"),
             "provider_price_rub": provider_result.get("price"),
+            "provider_pdf_url": provider_pdf_url,
+            "provider_pdf_url_expires_at": provider_pdf_url_expires_at,
             "report": normalized_report,
             "message": "Полный отчёт получен.",
         }
         serialized_response = json.dumps(response, ensure_ascii=False, allow_nan=False)
         if len(serialized_response.encode("utf-8")) > 2_000_000:
             raise ValueError("Нормализованный отчёт превышает допустимый размер хранения")
-    except Exception as error:
+    except Exception:
         detail = "Не удалось обработать полный отчёт; проверка не списана"
         raise_terminal_failure(502, detail)
 
