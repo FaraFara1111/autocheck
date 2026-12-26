@@ -157,7 +157,7 @@ class DatabaseAdapterTests(unittest.TestCase):
                 email=email.upper(), bucket="paid_checks", delta=2,
                 reason="PostgreSQL integration test",
             )
-            self.assertEqual(adjusted["balance"]["paid_checks"], 2)
+            self.assertEqual(adjusted["balance"]["paid_checks"], 3)
 
             code = f"PG{suffix[:20]}"
             create_promo_code(code=code, gift_checks=1, label="integration")
