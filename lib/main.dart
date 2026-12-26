@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'services/auth_api.dart';
 import 'screens/sale_contract_screen.dart';
 import 'screens/vehicle_history_screen.dart';
@@ -303,6 +304,7 @@ class _AccountScreenState extends State<AccountScreen> {
   bool _loading = true;
   bool _loggingOut = false;
   bool _redeemingPromo = false;
+  bool _startingPayment = false;
 
   @override
   void initState() {
@@ -350,6 +352,41 @@ class _AccountScreenState extends State<AccountScreen> {
       if (mounted) setState(() => _promoMessage = error.toString());
     } finally {
       if (mounted) setState(() => _redeemingPromo = false);
+    }
+  }
+
+  Future<void> _startPayment() async {
+    if (_startingPayment) return;
+    setState(() => _startingPayment = true);
+    try {
+      final checkout = await AuthApi.createPaymentCheckout();
+      final rawUrl = checkout['payment_url']?.toString() ?? '';
+      final uri = Uri.tryParse(rawUrl);
+      if (uri == null ||
+          uri.scheme != 'https' ||
+          uri.host != 'www.payanyway.ru' ||
+          uri.path != '/assistant.htm') {
+        throw const FormatException('Сервер вернул недопустимую ссылку оплаты');
+      }
+      final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (!opened) {
+        throw Exception('Не удалось открыть страницу оплаты');
+      }
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Страница оплаты открыта. После оплаты обновите баланс.'),
+          ),
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Не удалось создать оплату: $error')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _startingPayment = false);
     }
   }
 
@@ -435,27 +472,33 @@ class _AccountScreenState extends State<AccountScreen> {
                     SizedBox(
                       width: double.infinity,
                       child: ElevatedButton.icon(
-                        onPressed: () {
-                          showDialog<void>(
-                            context: context,
-                            builder: (dialogContext) => AlertDialog(
-                              title: const Text('Пополнение баланса'),
-                              content: const Text(
-                                'Платёжный провайдер ещё не подключён. '
-                                'Сейчас баланс можно пополнить подарочными проверками через промокод '
-                                'или начислением администратором. После подключения оплаты здесь появится покупка пакетов.',
-                              ),
-                              actions: [
-                                TextButton(
-                                  onPressed: () => Navigator.pop(dialogContext),
-                                  child: const Text('Понятно'),
-                                ),
-                              ],
-                            ),
-                          );
-                        },
-                        icon: const Icon(Icons.add_card),
-                        label: const Text('Пополнить баланс'),
+                        onPressed: _startingPayment ? null : _startPayment,
+                        icon: _startingPayment
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : const Icon(Icons.add_card),
+                        label: Text(
+                          _startingPayment
+                              ? 'Создаём оплату…'
+                              : 'Купить полный отчёт — 180 ₽',
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    const Text(
+                      'Оплата через PayAnyWay / MONETA. Проверка зачисляется только после подтверждения платежа.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: Colors.white54, fontSize: 11),
+                    ),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton.icon(
+                        onPressed: _loadAccount,
+                        icon: const Icon(Icons.refresh, size: 16),
+                        label: const Text('Обновить баланс'),
                       ),
                     ),
                     const SizedBox(height: 20),
