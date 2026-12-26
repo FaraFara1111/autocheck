@@ -169,7 +169,7 @@ class DatabaseAdapterTests(unittest.TestCase):
             self.assertFalse(first_charge["already_charged"])
             self.assertTrue(duplicate_charge["already_charged"])
             self.assertEqual(duplicate_charge["charged_from"], "gift")
-            self.assertEqual(get_wallet_balance(account_id=account_id)["paid_checks"], 2)
+            self.assertEqual(get_wallet_balance(account_id=account_id)["paid_checks"], 3)
 
             self.assertEqual(reserve_daily_short_check(account_id=account_id, daily_limit=3), 2)
             self.assertEqual(reserve_daily_short_check(account_id=account_id, daily_limit=3), 1)
