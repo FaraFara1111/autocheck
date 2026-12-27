@@ -12,8 +12,8 @@ except ImportError:
     from wallet import _connect, initialize_wallet_storage
 
 REPORT_PRICE_MINOR = 18_000
-ANTIPEREKUP_COST_MINOR = 5_000
-AUTOCHECK_GROSS_MINOR = 13_000
+APIPOINT_COST_MINOR = 2_500
+AUTOCHECK_GROSS_MINOR = REPORT_PRICE_MINOR - APIPOINT_COST_MINOR
 
 
 def initialize_payment_storage() -> None:
@@ -37,12 +37,16 @@ def initialize_payment_storage() -> None:
             CREATE TABLE IF NOT EXISTS payment_accounting (
                 transaction_id TEXT PRIMARY KEY REFERENCES payment_orders(transaction_id),
                 gross_minor INTEGER NOT NULL,
-                antiperekup_cost_minor INTEGER NOT NULL,
+                antiperekup_cost_minor INTEGER NOT NULL DEFAULT 0,
+                provider_cost_minor INTEGER NOT NULL DEFAULT 0,
                 autocheck_gross_minor INTEGER NOT NULL,
                 created_at TEXT NOT NULL
             );
             """
         )
+        columns = {row["name"] for row in db.execute("PRAGMA table_info(payment_accounting)").fetchall()}
+        if "provider_cost_minor" not in columns:
+            db.execute("ALTER TABLE payment_accounting ADD COLUMN provider_cost_minor INTEGER NOT NULL DEFAULT 0")
 
 
 def create_payment_order(*, account_id: str) -> dict[str, Any]:
@@ -144,10 +148,10 @@ def settle_payment_order(*, transaction_id: str, operation_id: str) -> dict[str,
         db.execute(
             """INSERT INTO payment_accounting
                (transaction_id, gross_minor, antiperekup_cost_minor,
-                autocheck_gross_minor, created_at)
-               VALUES (?, ?, ?, ?, ?)""",
-            (transaction_id, REPORT_PRICE_MINOR, ANTIPEREKUP_COST_MINOR,
-             AUTOCHECK_GROSS_MINOR, now),
+                autocheck_gross_minor, created_at, provider_cost_minor)
+               VALUES (?, ?, 0, ?, ?, ?)""",
+            (transaction_id, REPORT_PRICE_MINOR, AUTOCHECK_GROSS_MINOR,
+             now, APIPOINT_COST_MINOR),
         )
         balance = db.execute(
             "SELECT paid_checks FROM wallets WHERE account_id = ?",
