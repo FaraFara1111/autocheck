@@ -8,7 +8,9 @@ import time
 import uuid
 from datetime import datetime
 from html import escape as xml_escape
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlencode, urlparse
+from urllib.error import HTTPError, URLError
+from urllib.request import HTTPRedirectHandler, Request as UrlRequest, build_opener
 from collections import defaultdict, deque
 
 
@@ -463,6 +465,8 @@ def create_payanyway_checkout(account=Depends(current_account)):
             amount=order["amount"],
             subscriber_id=account["account_id"],
             description="Полный отчёт AutoCheck",
+            success_url="https://autocheck-44d862.apps.dada-tuda.ru/",
+            fail_url="https://autocheck-44d862.apps.dada-tuda.ru/",
         )
     except PayAnyWayError as error:
         raise HTTPException(status_code=503, detail=str(error)) from error
@@ -538,6 +542,54 @@ async def payanyway_notify(request: Request):
         return Response(content="FAIL", status_code=500, media_type="text/plain")
 
 
+class _NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+@app.get("/reports/antiperekup/pdf")
+def open_antiperekup_pdf(url: str):
+    """Fetch a signed AntiPerekup PDF through AutoCheck to avoid browser CORS blocks."""
+    if len(url) > 8192:
+        raise HTTPException(status_code=400, detail="Некорректная ссылка на PDF")
+    parsed = urlparse(url)
+    if (
+        parsed.scheme != "https"
+        or parsed.hostname != "antiperekup-app.ru"
+        or parsed.port not in (None, 443)
+        or parsed.username
+        or parsed.password
+        or not parsed.path.startswith("/api/b2/pdf/")
+    ):
+        raise HTTPException(status_code=400, detail="Недопустимый адрес PDF")
+    request = UrlRequest(url, headers={"Accept": "application/pdf"})
+    opener = build_opener(_NoRedirect())
+    try:
+        with opener.open(request, timeout=30) as upstream:
+            final_url = urlparse(upstream.geturl())
+            if final_url.hostname != "antiperekup-app.ru":
+                raise HTTPException(status_code=502, detail="Поставщик перенаправил на недопустимый адрес")
+            pdf_bytes = upstream.read(25 * 1024 * 1024 + 1)
+            content_type = upstream.headers.get_content_type()
+    except HTTPError as error:
+        raise HTTPException(status_code=502, detail="AntiPerekup временно не отдаёт PDF") from error
+    except (URLError, TimeoutError, OSError) as error:
+        raise HTTPException(status_code=502, detail="Не удалось загрузить PDF от AntiPerekup") from error
+    if len(pdf_bytes) > 25 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="PDF превышает допустимый размер")
+    if not pdf_bytes.startswith(b"%PDF-") or content_type not in {"application/pdf", "application/octet-stream"}:
+        raise HTTPException(status_code=502, detail="Поставщик вернул файл, который не является PDF")
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": 'inline; filename="autocheck-report.pdf"',
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
 @app.post("/check-car/full")
 def check_car_full(
     car: CarRequest,
@@ -604,7 +656,9 @@ def check_car_full(
         "plate": provider_result.get("plate") or car.plate,
         "provider": provider_result.get("provider"),
         "provider_price_rub": provider_result.get("price"),
-        "provider_pdf_url": provider_pdf_url,
+        "provider_pdf_url": (
+            "/reports/antiperekup/pdf?" + urlencode({"url": provider_pdf_url})
+        ),
         "provider_pdf_url_expires_at": provider_pdf_url_expires_at,
         "report": normalized_report,
         "wallet": charge["balance"],

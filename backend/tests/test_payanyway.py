@@ -27,6 +27,20 @@ class PayAnyWayProtocolTests(unittest.TestCase):
         )
         self.assertNotIn("MNT_SUBSCRIBER_ID", params)
 
+    def test_success_and_fail_urls_are_included_in_checkout(self):
+        success = "https://autocheck.example/"
+        failure = "https://autocheck.example/"
+        url = create_payment_url(
+            config=self.config,
+            transaction_id="FF790ABCD",
+            amount="180.00",
+            success_url=success,
+            fail_url=failure,
+        )
+        params = parse_qs(urlparse(url).query)
+        self.assertEqual(params["MNT_SUCCESS_URL"], [success])
+        self.assertEqual(params["MNT_FAIL_URL"], [failure])
+
     def test_optional_subscriber_is_included_only_when_supplied(self):
         url = create_payment_url(
             config=self.config,
