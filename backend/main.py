@@ -23,7 +23,8 @@ from pydantic import BaseModel, field_validator, model_validator
 from starlette.concurrency import run_in_threadpool
 
 try:
-    from .providers import get_full_report_provider, get_provider_status
+    from .providers import get_provider, get_full_report_provider, get_provider_status
+    from .report import normalize_apipoint_report
     from .payanyway import PayAnyWayConfig, PayAnyWayError, create_payment_url, response_signature, verify_check_request, verify_pay_notification
     from .payment_orders import create_payment_order, get_payment_order, settle_payment_order
     from .providers.base import ProviderError, ProviderNotConfigured
@@ -36,7 +37,8 @@ try:
     from .register_telegram_webhook import register_webhook
 except ImportError:
     # Also supports running Uvicorn from inside the backend folder.
-    from providers import get_full_report_provider, get_provider_status
+    from providers import get_provider, get_full_report_provider, get_provider_status
+    from report import normalize_apipoint_report
     from payanyway import PayAnyWayConfig, PayAnyWayError, create_payment_url, response_signature, verify_check_request, verify_pay_notification
     from payment_orders import create_payment_order, get_payment_order, settle_payment_order
     from providers.base import ProviderError, ProviderNotConfigured
@@ -402,12 +404,26 @@ def check_car(
     http_request: Request,
     account=Depends(current_account),
 ):
-    """Short reports are retired; require authentication before returning that status."""
+    """Run an ApiPoint preliminary check without debiting the paid full-report wallet."""
     enforce_rate_limit(http_request, action="short_report", limit=10, window_seconds=300)
-    raise HTTPException(
-        status_code=410,
-        detail="Краткие проверки отключены. Доступен только полный отчёт за 180 ₽.",
-    )
+    try:
+        provider = get_provider()
+        if provider is None:
+            raise ProviderNotConfigured("Источник краткой проверки не настроен")
+        result = provider.get_precheck(vin=car.vin, plate=car.plate)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    except ProviderError as error:
+        raise HTTPException(status_code=502, detail=str(error)) from error
+    return {
+        "status": "short",
+        "provider": result.get("provider"),
+        "vin": result.get("vin") or car.vin,
+        "plate": result.get("plate") or car.plate,
+        "provider_price_rub": result.get("price"),
+        "data": result.get("data"),
+        "message": "Краткая проверка ApiPoint завершена.",
+    }
 
 
 
@@ -596,7 +612,7 @@ def check_car_full(
     http_request: Request,
     account=Depends(current_account),
 ):
-    """Return a full Antiperekup PDF report (or ApiPoint JSON if explicitly selected)."""
+    """Return a validated full report from the configured provider and charge only on success."""
     enforce_rate_limit(http_request, action="full_report", limit=3, window_seconds=300)
     balance = get_wallet_balance(account_id=account["account_id"])
     if balance["total_checks"] < 1:
@@ -620,27 +636,41 @@ def check_car_full(
             detail="Не удалось получить полный отчёт от поставщика данных",
         ) from error
 
-    if getattr(provider, "name", "") != "antiperekup":
-        raise HTTPException(
-            status_code=502,
-            detail="В AutoCheck разрешён только поставщик полного отчёта Антиперекуп",
+    provider_name = getattr(provider, "name", "")
+    if provider_name == "apipoint":
+        raw_report = provider_result.get("report")
+        if not isinstance(raw_report, dict):
+            raise HTTPException(status_code=502, detail="ApiPoint не вернул данные полного отчёта; проверка не списана")
+        normalized_report = normalize_apipoint_report(
+            raw_report,
+            vin=provider_result.get("vin") or car.vin,
+            plate=provider_result.get("plate") or car.plate,
         )
-
-    provider_pdf_url = provider_result.get("pdf_url")
-    provider_pdf_url_expires_at = provider_result.get("pdf_url_expires_at")
-    vehicle = provider_result.get("vehicle")
-    if not isinstance(vehicle, dict) or not provider_pdf_url:
-        raise HTTPException(
-            status_code=502,
-            detail="Антиперекуп не вернул готовый PDF полного отчёта; проверка не списана",
-        )
-    normalized_report = {
-        "vehicle": vehicle,
-        "sections": {},
-        "generated_at": datetime.now().astimezone().isoformat(),
-        "provider_report_id": provider_result.get("request_id"),
-        "pdf_available_until": provider_result.get("pdf_available_until"),
-    }
+        vehicle = normalized_report.get("vehicle")
+        if not isinstance(vehicle, dict) or not any(vehicle.get(key) for key in ("vin", "make", "model")):
+            raise HTTPException(status_code=502, detail="ApiPoint вернул неполные данные автомобиля; проверка не списана")
+        provider_pdf_url = None
+        provider_pdf_url_expires_at = None
+        message = "Полный отчёт ApiPoint готов."
+    elif provider_name == "antiperekup":
+        provider_pdf_url = provider_result.get("pdf_url")
+        provider_pdf_url_expires_at = provider_result.get("pdf_url_expires_at")
+        vehicle = provider_result.get("vehicle")
+        if not isinstance(vehicle, dict) or not provider_pdf_url:
+            raise HTTPException(
+                status_code=502,
+                detail="Поставщик не вернул готовый PDF полного отчёта; проверка не списана",
+            )
+        normalized_report = {
+            "vehicle": vehicle,
+            "sections": {},
+            "generated_at": datetime.now().astimezone().isoformat(),
+            "provider_report_id": provider_result.get("request_id"),
+            "pdf_available_until": provider_result.get("pdf_available_until"),
+        }
+        message = "Полный PDF-отчёт готов. Откройте оригинальный документ из карточки отчёта."
+    else:
+        raise HTTPException(status_code=502, detail="Выбран неподдерживаемый поставщик полного отчёта")
 
     try:
         charge = consume_check(
@@ -658,12 +688,14 @@ def check_car_full(
         "provider_price_rub": provider_result.get("price"),
         "provider_pdf_url": (
             "/reports/antiperekup/pdf?" + urlencode({"url": provider_pdf_url})
+            if provider_pdf_url else None
         ),
         "provider_pdf_url_expires_at": provider_pdf_url_expires_at,
         "report": normalized_report,
         "wallet": charge["balance"],
-        "message": "Полный PDF-отчёт Антиперекуп готов. Откройте оригинальный документ из карточки отчёта.",
+        "message": message,
     }
+
 
 
 @app.post("/telegram/webhook")
