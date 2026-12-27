@@ -6,7 +6,7 @@ from unittest.mock import patch
 from backend.auth import register_account
 from backend.payment_orders import (
     AUTOCHECK_GROSS_MINOR,
-    ANTIPEREKUP_COST_MINOR,
+    APIPOINT_COST_MINOR,
     REPORT_PRICE_MINOR,
     create_payment_order,
     get_payment_order,
@@ -57,9 +57,9 @@ class PaymentOrderTests(unittest.TestCase):
 
     def test_accounting_split_is_exact(self):
         self.assertEqual(REPORT_PRICE_MINOR, 18_000)
-        self.assertEqual(ANTIPEREKUP_COST_MINOR, 5_000)
-        self.assertEqual(AUTOCHECK_GROSS_MINOR, 13_000)
-        self.assertEqual(ANTIPEREKUP_COST_MINOR + AUTOCHECK_GROSS_MINOR, REPORT_PRICE_MINOR)
+        self.assertEqual(APIPOINT_COST_MINOR, 2_500)
+        self.assertEqual(AUTOCHECK_GROSS_MINOR, 15_500)
+        self.assertEqual(APIPOINT_COST_MINOR + AUTOCHECK_GROSS_MINOR, REPORT_PRICE_MINOR)
 
 
 if __name__ == "__main__":
