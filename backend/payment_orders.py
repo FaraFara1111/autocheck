@@ -37,16 +37,22 @@ def initialize_payment_storage() -> None:
             CREATE TABLE IF NOT EXISTS payment_accounting (
                 transaction_id TEXT PRIMARY KEY REFERENCES payment_orders(transaction_id),
                 gross_minor INTEGER NOT NULL,
-                antiperekup_cost_minor INTEGER NOT NULL DEFAULT 0,
-                provider_cost_minor INTEGER NOT NULL DEFAULT 0,
+                antiperekup_cost_minor INTEGER NOT NULL,
                 autocheck_gross_minor INTEGER NOT NULL,
                 created_at TEXT NOT NULL
             );
             """
         )
-        columns = {row["name"] for row in db.execute("PRAGMA table_info(payment_accounting)").fetchall()}
-        if "provider_cost_minor" not in columns:
-            db.execute("ALTER TABLE payment_accounting ADD COLUMN provider_cost_minor INTEGER NOT NULL DEFAULT 0")
+        db.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS payment_provider_costs (
+                transaction_id TEXT PRIMARY KEY REFERENCES payment_orders(transaction_id),
+                provider TEXT NOT NULL,
+                amount_minor INTEGER NOT NULL CHECK (amount_minor >= 0),
+                created_at TEXT NOT NULL
+            );
+            """
+        )
 
 
 def create_payment_order(*, account_id: str) -> dict[str, Any]:
@@ -148,10 +154,15 @@ def settle_payment_order(*, transaction_id: str, operation_id: str) -> dict[str,
         db.execute(
             """INSERT INTO payment_accounting
                (transaction_id, gross_minor, antiperekup_cost_minor,
-                autocheck_gross_minor, created_at, provider_cost_minor)
-               VALUES (?, ?, 0, ?, ?, ?)""",
-            (transaction_id, REPORT_PRICE_MINOR, AUTOCHECK_GROSS_MINOR,
-             now, APIPOINT_COST_MINOR),
+                autocheck_gross_minor, created_at)
+               VALUES (?, ?, 0, ?, ?)""",
+            (transaction_id, REPORT_PRICE_MINOR, AUTOCHECK_GROSS_MINOR, now),
+        )
+        db.execute(
+            """INSERT INTO payment_provider_costs
+               (transaction_id, provider, amount_minor, created_at)
+               VALUES (?, 'apipoint', ?, ?)""",
+            (transaction_id, APIPOINT_COST_MINOR, now),
         )
         balance = db.execute(
             "SELECT paid_checks FROM wallets WHERE account_id = ?",
