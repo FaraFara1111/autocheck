@@ -32,7 +32,7 @@ class FakeApiPoint:
                         "vininfo": {
                             "reghistory": {
                                 "marka": "FORD",
-                                "markaModel": "FOCUS",
+                                "markaModel": "FORD FOCUS",
                                 "vehicle_releaseyear": "2018",
                             },
                             "dtp": {"hasDtp": False},
