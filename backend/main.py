@@ -31,7 +31,7 @@ try:
     from .wallet_charges import consume_check
     from .vin_decoder import decode_vin_with_nhtsa
     from .auth import initialize_auth_storage, login_account, register_account, resolve_session, revoke_session
-    from .wallet import get_wallet_balance, get_wallet_ledger, redeem_promo_code
+    from .wallet import get_wallet_balance, get_wallet_ledger, redeem_promo_code, reserve_daily_short_check, release_daily_short_check
     from .admin import get_admin_overview, list_users, adjust_user_wallet, admin_create_promo
     from .telegram_bot import initialize_telegram_storage, process_telegram_update, validate_webhook_secret
     from .register_telegram_webhook import register_webhook
@@ -45,7 +45,7 @@ except ImportError:
     from wallet_charges import consume_check
     from vin_decoder import decode_vin_with_nhtsa
     from auth import initialize_auth_storage, login_account, register_account, resolve_session, revoke_session
-    from wallet import get_wallet_balance, get_wallet_ledger, redeem_promo_code
+    from wallet import get_wallet_balance, get_wallet_ledger, redeem_promo_code, reserve_daily_short_check, release_daily_short_check
     from admin import get_admin_overview, list_users, adjust_user_wallet, admin_create_promo
     from telegram_bot import initialize_telegram_storage, process_telegram_update, validate_webhook_secret
     from register_telegram_webhook import register_webhook
@@ -407,14 +407,23 @@ def check_car(
     """Run an ApiPoint preliminary check without debiting the paid full-report wallet."""
     enforce_rate_limit(http_request, action="short_report", limit=10, window_seconds=300)
     try:
+        reserve_daily_short_check(account_id=account["account_id"], daily_limit=3)
+    except ValueError as error:
+        raise HTTPException(status_code=429, detail=str(error)) from error
+    try:
         provider = get_provider()
         if provider is None:
             raise ProviderNotConfigured("Источник краткой проверки не настроен")
         result = provider.get_precheck(vin=car.vin, plate=car.plate)
     except ValueError as error:
+        release_daily_short_check(account_id=account["account_id"])
         raise HTTPException(status_code=400, detail=str(error)) from error
     except ProviderError as error:
+        release_daily_short_check(account_id=account["account_id"])
         raise HTTPException(status_code=502, detail=str(error)) from error
+    except Exception as error:
+        release_daily_short_check(account_id=account["account_id"])
+        raise HTTPException(status_code=502, detail="Не удалось выполнить краткую проверку ApiPoint") from error
     return {
         "status": "short",
         "provider": result.get("provider"),
