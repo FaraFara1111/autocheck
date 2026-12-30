@@ -9,6 +9,7 @@ on:
   push:
     branches:
       - fix/apipoint-report-and-sqlite-cleanup
+      - feature/apipoint-full-report-provider
       - release/telegram-postgres-hardening
       - feature/telegram-bot
 
