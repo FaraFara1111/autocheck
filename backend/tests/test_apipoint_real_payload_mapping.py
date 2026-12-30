@@ -48,6 +48,25 @@ class ApiPointRealPayloadMappingTests(unittest.TestCase):
         self.assertEqual(sections["vin_decode"]["data"]["Марка"], "MITSUBISHI")
         self.assertEqual(sections["owners"]["data"][0]["from"], "15.04.2008")
 
+    def test_extracts_explicit_odometer_reading_from_eaisto(self):
+        payload = {
+            "vininfo": {
+                "eaisto": [
+                    {"num": "inspection-1", "date": 1683331200, "probeg": 142500}
+                ]
+            }
+        }
+        section = normalize_apipoint_report(payload)["sections"]["mileage"]
+        self.assertEqual(section["status"], "found")
+        self.assertEqual(section["source"], "ApiPoint / ЕАИСТО")
+        self.assertEqual(section["data"][0]["readings"][0]["value"], 142500)
+
+    def test_does_not_invent_mileage_when_eaisto_has_no_odometer_reading(self):
+        payload = {"vininfo": {"eaisto": [{"num": "inspection-1", "date": 1683331200}]}}
+        section = normalize_apipoint_report(payload)["sections"]["mileage"]
+        self.assertEqual(section["status"], "not_connected")
+        self.assertIsNone(section["data"])
+
     def test_empty_search_result_is_not_reported_as_unconnected(self):
         payload = {"vininfo": {"search": {"records": [], "isSearch": False}}}
         section = normalize_apipoint_report(payload)["sections"]["wanted"]
