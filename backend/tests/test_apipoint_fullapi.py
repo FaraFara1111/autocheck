@@ -31,14 +31,25 @@ class ApiPointFullApiTests(unittest.TestCase):
                 },
             },
         }
-        with patch.object(self.provider, "_call", return_value=response) as call:
+        def source_response(source, price, payload):
+            return {"status": 200, "price": price, "result": {source: payload}}
+
+        with patch.object(self.provider, "_call", side_effect=[
+            response,
+            source_response("probeg2", "2.10", {"error": False, "result": [{"Probeg": 180000, "DateString": "11.08.2017", "SourceName": "из техосмотра"}]}),
+            source_response("offerbyvin", "1.80", {"error": False, "result": {"offerList": [{"Distance": 190000, "Credate": "2020-05-01", "Url": "https://example.test/car"}]}}),
+        ]) as call:
             result = self.provider.get_report(vin="Y4K8844WXKB001247")
 
-        call.assert_called_once_with({
+        self.assertEqual(call.call_args_list[0].args[0], {
             "sources": "fullapi",
             "vin": "Y4K8844WXKB001247",
         })
-        self.assertEqual(result["price"], "25.00")
+        self.assertEqual(call.call_args_list[1].args[0], {"sources": "probeg2", "vin": "Y4K8844WXKB001247"})
+        self.assertEqual(call.call_args_list[2].args[0], {"sources": "offerbyvin", "vin": "Y4K8844WXKB001247"})
+        self.assertEqual(result["price"], "28.90")
+        self.assertIn("probeg2", result["report"]["fullapi"]["result"]["vininfo"])
+        self.assertIn("offerbyvin", result["report"]["fullapi"]["result"]["vininfo"])
         self.assertEqual(result["report"]["fullapi"]["result"]["status"], 4)
         self.assertEqual(result["vin"], "Y4K8844WXKB001247")
 
