@@ -77,8 +77,8 @@ APIPOINT_SECTION_KEYS = {
     "owners": ("owners", "ownership", "gibddhistory", "regperiods", "ownerShipPeriod", "periods"),
     "accidents": ("accidents", "dtp"),
     "restrictions": ("restrictions", "restrict"),
-    "wanted": ("wanted",),
-    "pledge": ("pledge", "pledges", "zalog", "zalogvin", "fnp"),
+    "wanted": ("wanted", "search"),
+    "pledge": ("pledge", "pledges", "zalog", "zalogvin", "zalogreestr", "fnp"),
     "leasing": ("leasing",),
     "mileage": ("mileage", "probeg", "probeg2"),
     "technical_inspections": ("technical_inspections", "servicemaintenance", "eaisto", "eaistobyvinorgosnum", "inspection", "inspections"),
@@ -237,9 +237,17 @@ def _section_has_records(section_name: str, raw: Any) -> bool:
             return flag
 
     if section_name == "wanted":
+        is_search = _find_named_value(raw, ("isSearch",))
+        if isinstance(is_search, bool):
+            return is_search
         count = _find_named_value(raw, ("count",))
         if isinstance(count, (int, float)):
             return count > 0
+
+    if section_name == "pledge" and isinstance(raw, str):
+        text = raw.casefold()
+        if any(phrase in text for phrase in ("не найдена", "не найдено", "запись отсутствует", "записей нет")):
+            return False
 
     if section_name == "gibdd_status":
         provider_status = _find_named_value(raw, ("status",))
@@ -272,9 +280,15 @@ def _section_has_report_data(section_name: str, raw: Any) -> bool:
             return True
 
     if section_name == "wanted":
+        is_search = _find_named_value(raw, ("isSearch",))
+        if isinstance(is_search, bool):
+            return True
         count = _find_named_value(raw, ("count",))
         if isinstance(count, (int, float)):
             return True
+
+    if section_name == "pledge" and isinstance(raw, str):
+        return bool(raw.strip())
 
     if section_name == "gibdd_status":
         status_value = _find_named_value(raw, ("status",))
