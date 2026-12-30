@@ -84,7 +84,7 @@ APIPOINT_SECTION_KEYS = {
     "technical_inspections": ("technical_inspections", "servicemaintenance", "eaisto", "eaistobyvinorgosnum", "inspection", "inspections"),
     "insurance": ("insurance", "osago"),
     "taxi": ("taxi", "taxiusage"),
-    "ads": ("ads", "avito", "autoru", "saleads", "announcements", "autonumber"),
+    "ads": ("ads", "avito", "autoru", "saleads", "announcements", "autonumber", "offerbyvin"),
     "customs": ("customs",),
     "utilization": ("utilization",),
     "fines": ("fines", "shtraf"),
