@@ -3,9 +3,11 @@ import unittest
 from unittest.mock import patch
 
 try:
+    from backend.providers import apipoint as apipoint_module
     from backend.providers.apipoint import ApiPointProvider
     from backend.providers.base import ProviderError
 except ImportError:
+    from providers import apipoint as apipoint_module
     from providers.apipoint import ApiPointProvider
     from providers.base import ProviderError
 
@@ -61,7 +63,7 @@ class ApiPointFullApiResultTests(unittest.TestCase):
             self.provider,
             "_call",
             return_value=initial,
-        ), patch("backend.providers.apipoint.urlopen", return_value=FakeResponse(json.dumps(completed))) as fetch:
+        ), patch.object(apipoint_module, "urlopen", return_value=FakeResponse(json.dumps(completed))) as fetch:
             report = self.provider.get_report(vin=VIN)
 
         self.assertEqual(report["report"]["fullapi"]["result"]["vininfo"]["reghistory"]["marka"], "MITSUBISHI")
