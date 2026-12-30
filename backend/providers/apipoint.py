@@ -129,6 +129,16 @@ class ApiPointProvider(VehicleReportProvider):
             raise ProviderError("ApiPoint не смог определить VIN по госномеру")
         return resolved
 
+    def _optional_source(self, source: str, vin: str) -> tuple[dict[str, Any] | None, float]:
+        """Fetch an optional enrichment source without failing the core full report."""
+        try:
+            response = self._call({"sources": source, "vin": vin})
+            source_result = self._source_result(response, source)
+            return source_result, float(response.get("price") or 0)
+        except (ProviderError, ValueError, TypeError):
+            # Optional mileage/listing enrichment must not make a paid full report fail.
+            return None, 0.0
+
     def get_report(self, *, vin: str | None = None, plate: str | None = None) -> dict[str, Any]:
         """Fetch ApiPoint's documented fullapi aggregate JSON report (25 RUB)."""
         normalized_vin = (vin or "").strip().upper()
@@ -183,10 +193,28 @@ class ApiPointProvider(VehicleReportProvider):
             raise ProviderError("ApiPoint не вернул содержательные данные fullapi")
         if result.get("status") in (0, 1, 2, "0", "1", "2"):
             raise ProviderError("ApiPoint ещё не завершил формирование fullapi отчёта")
+        # Enrich the aggregate with dedicated mileage history and historical listings.
+        # These are separately billed ApiPoint sources (probeg2: 2.10 RUB,
+        # offerbyvin: 1.80 RUB). Failures are isolated from the core full report.
+        mileage_source, mileage_price = self._optional_source("probeg2", report_vin)
+        offers_source, offers_price = self._optional_source("offerbyvin", report_vin)
+        vininfo = result.get("vininfo") if isinstance(result, dict) else None
+        if isinstance(vininfo, dict):
+            if mileage_source is not None:
+                vininfo["probeg2"] = mileage_source
+            if offers_source is not None:
+                vininfo["offerbyvin"] = offers_source
+
+        try:
+            total_price = float(response.get("price") or 0) + mileage_price + offers_price
+            price_value: str | float = f"{total_price:.2f}"
+        except (TypeError, ValueError):
+            price_value = response.get("price")
+
         return {
             "provider": self.name,
             "vin": report_vin,
             "plate": normalized_plate or None,
-            "price": response.get("price"),
+            "price": price_value,
             "report": {"fullapi": source},
         }
