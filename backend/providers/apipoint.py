@@ -139,6 +139,35 @@ class ApiPointProvider(VehicleReportProvider):
             # Optional mileage/listing enrichment must not make a paid full report fail.
             return None, 0.0
 
+    def _optional_fines(self, plate: str | None) -> tuple[dict[str, Any] | None, float]:
+        """Try the plate -> STS -> Gosuslugi fines flow; never fail the report."""
+        normalized_plate = self._normalize_plate(plate)
+        if not normalized_plate or not PLATE_PATTERN.fullmatch(normalized_plate):
+            return None, 0.0
+        try:
+            sts_response = self._call({
+                "sources": "number2sts",
+                "number": normalized_plate,
+                "mode": "single",
+            })
+            sts_source = self._source_result(sts_response, "number2sts")
+            sts_result = sts_source.get("result")
+            sts_value = sts_result.get("sts") if isinstance(sts_result, dict) else None
+            # ApiPoint examples may append an internal code in parentheses.
+            sts_digits = re.sub(r"\([^)]*\)$", "", str(sts_value or "")).strip()
+            if not re.fullmatch(r"\d{2}[А-ЯЁ]{2}\d{6}", sts_digits, re.IGNORECASE):
+                return None, 0.0
+
+            fines_response = self._call({
+                "sources": "gosuslugifineinfo",
+                "sts": sts_digits,
+            })
+            fines_source = self._source_result(fines_response, "gosuslugifineinfo")
+            return fines_source, float(sts_response.get("price") or 0) + float(fines_response.get("price") or 0)
+        except (ProviderError, ValueError, TypeError):
+            # Fine lookup is optional; a provider-side mismatch must not break the report.
+            return None, 0.0
+
     def get_report(self, *, vin: str | None = None, plate: str | None = None) -> dict[str, Any]:
         """Fetch ApiPoint's documented fullapi aggregate JSON report (25 RUB)."""
         normalized_vin = (vin or "").strip().upper()
@@ -198,15 +227,18 @@ class ApiPointProvider(VehicleReportProvider):
         # offerbyvin: 1.80 RUB). Failures are isolated from the core full report.
         mileage_source, mileage_price = self._optional_source("probeg2", report_vin)
         offers_source, offers_price = self._optional_source("offerbyvin", report_vin)
+        fines_source, fines_price = self._optional_fines(normalized_plate)
         vininfo = result.get("vininfo") if isinstance(result, dict) else None
         if isinstance(vininfo, dict):
             if mileage_source is not None:
                 vininfo["probeg2"] = mileage_source
             if offers_source is not None:
                 vininfo["offerbyvin"] = offers_source
+            if fines_source is not None:
+                vininfo["fines"] = fines_source
 
         try:
-            total_price = float(response.get("price") or 0) + mileage_price + offers_price
+            total_price = float(response.get("price") or 0) + mileage_price + offers_price + fines_price
             price_value: str | float = f"{total_price:.2f}"
         except (TypeError, ValueError):
             price_value = response.get("price")
