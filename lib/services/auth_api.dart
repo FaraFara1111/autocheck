@@ -43,6 +43,14 @@ class AuthApi {
     return data;
   }
 
+  static Future<Map<String, dynamic>> createPaymentCheckout() async {
+    final token = await readToken();
+    if (token == null || token.isEmpty) {
+      throw const AuthException('Войдите в аккаунт');
+    }
+    return _send('POST', '/payments/payanyway/create', token: token);
+  }
+
   static Future<Map<String, dynamic>> fullReport({
     String? vin,
     String? plate,

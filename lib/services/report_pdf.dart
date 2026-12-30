@@ -3,6 +3,8 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 import 'package:http/http.dart' as http;
 
+import 'autocheck_api.dart';
+
 class ReportPdfService {
   static const Map<String, String> _sectionLabels = {
     'owners': 'История регистрации и владельцы',
@@ -136,8 +138,23 @@ class ReportPdfService {
   }
 
   static Future<void> shareProviderPdf(String url) async {
-    final uri = Uri.tryParse(url);
-    if (uri == null || uri.scheme != 'https' || uri.host != 'antiperekup-app.ru') {
+    // The backend returns a same-origin AutoCheck proxy URL. Resolve relative
+    // paths against the configured API host; retain the provider-host fallback
+    // for older cached report responses.
+    final parsed = Uri.tryParse(url);
+    if (parsed == null) {
+      throw const FormatException('Недопустимая ссылка на PDF отчёт');
+    }
+    final uri = parsed.isAbsolute
+        ? parsed
+        : Uri.parse('${AutoCheckApi.baseUrl}/').resolve(url);
+    final isAutoCheckProxy = uri.scheme == 'https' &&
+        uri.host == Uri.parse(AutoCheckApi.baseUrl).host &&
+        uri.path == '/reports/antiperekup/pdf';
+    final isLegacyProviderUrl = uri.scheme == 'https' &&
+        uri.host == 'antiperekup-app.ru' &&
+        uri.path.startsWith('/api/b2/pdf/');
+    if (!isAutoCheckProxy && !isLegacyProviderUrl) {
       throw const FormatException('Недопустимая ссылка на PDF отчёт');
     }
     final response = await http.get(uri).timeout(const Duration(seconds: 90));

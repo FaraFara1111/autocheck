@@ -5,6 +5,8 @@ on:
     branches:
       - main
       - fix/apipoint-report-and-sqlite-cleanup
+      - integration/prod-payanyway-antiperekup
+      - feature/apipoint-full-report-provider
       - feature/postgresql-storage-migration
       - feature/robokassa-report-payments
       - feature/telegram-bot
@@ -12,6 +14,8 @@ on:
     branches:
       - main
       - fix/apipoint-report-and-sqlite-cleanup
+      - integration/prod-payanyway-antiperekup
+      - feature/apipoint-full-report-provider
       - feature/robokassa-report-payments
 
 jobs:

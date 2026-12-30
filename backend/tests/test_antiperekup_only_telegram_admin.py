@@ -66,15 +66,17 @@ class TelegramAdminCommandTests(unittest.TestCase):
 
 
 class ProviderSelectionTests(unittest.TestCase):
-    def test_antiperekup_is_the_only_full_report_provider(self):
-        with patch.dict(os.environ, {"AUTOCHECK_FULL_REPORT_PROVIDER": "antiperekup"}):
-            self.assertIsNone(registry.get_provider())
-            self.assertEqual(registry.get_full_report_provider().name, "antiperekup")
+    def test_apipoint_is_selected_for_preliminary_and_full_reports(self):
+        with patch.dict(os.environ, {
+            "AUTOCHECK_VEHICLE_PROVIDER": "apipoint",
+            "AUTOCHECK_FULL_REPORT_PROVIDER": "apipoint",
+        }):
+            self.assertEqual(registry.get_provider().name, "apipoint")
+            self.assertEqual(registry.get_full_report_provider().name, "apipoint")
 
-    def test_apipoint_cannot_be_selected_as_full_report_provider(self):
-        with patch.dict(os.environ, {"AUTOCHECK_FULL_REPORT_PROVIDER": "apipoint"}):
-            with self.assertRaises(ValueError):
-                registry.get_full_report_provider()
+    def test_preliminary_provider_can_be_disabled(self):
+        with patch.dict(os.environ, {"AUTOCHECK_VEHICLE_PROVIDER": "none"}):
+            self.assertIsNone(registry.get_provider())
 
 
 if __name__ == "__main__":
