@@ -315,6 +315,41 @@ def apipoint_report_has_data(payload: Any) -> bool:
             return True
     return False
 
+def _extract_eaisto_mileage(raw: Any) -> list[dict[str, Any]]:
+    """Extract only explicit odometer readings present in EAISTO records."""
+    mileage_tokens = {
+        "mileage", "probeg", "probegkm", "odometer", "odometerreading",
+        "mileagevalue", "Пробег".casefold(), "ПоказанияОдометра".casefold(),
+    }
+    records = raw if isinstance(raw, list) else [raw]
+    extracted: list[dict[str, Any]] = []
+
+    def walk(value: Any, found: list[tuple[str, Any]]) -> None:
+        if isinstance(value, dict):
+            for key, item in value.items():
+                if _key_token(key) in {_key_token(token) for token in mileage_tokens} and item not in (None, ""):
+                    found.append((str(key), item))
+                else:
+                    walk(item, found)
+        elif isinstance(value, list):
+            for item in value:
+                walk(item, found)
+
+    for record in records:
+        found: list[tuple[str, Any]] = []
+        walk(record, found)
+        if found:
+            item: dict[str, Any] = {}
+            if isinstance(record, dict):
+                for date_key in ("date", "dateexpire", "inspectionDate"):
+                    if record.get(date_key) not in (None, ""):
+                        item["date"] = record[date_key]
+                        break
+            item["readings"] = [{"field": key, "value": value} for key, value in found]
+            extracted.append(item)
+    return extracted
+
+
 def normalize_apipoint_report(
     payload: dict[str, Any],
     *,
@@ -366,6 +401,18 @@ def normalize_apipoint_report(
     sections: dict[str, Any] = {}
     for section_name, aliases in APIPOINT_SECTION_KEYS.items():
         raw = _find_named_value(payload, aliases)
+        if raw is None and section_name == "mileage":
+            eaisto_raw = _find_named_value(payload, APIPOINT_SECTION_KEYS["technical_inspections"])
+            eaisto_readings = _extract_eaisto_mileage(eaisto_raw)
+            if eaisto_readings:
+                sections[section_name] = ReportSection(
+                    status="found",
+                    message="Показания одометра найдены в данных техосмотра ЕАИСТО",
+                    source="ApiPoint / ЕАИСТО",
+                    checked_at=datetime.now(timezone.utc),
+                    data=eaisto_readings,
+                ).model_dump(mode="json")
+                continue
         if raw is None:
             sections[section_name] = pending_section()
             continue
