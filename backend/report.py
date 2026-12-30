@@ -350,6 +350,35 @@ def _extract_eaisto_mileage(raw: Any) -> list[dict[str, Any]]:
     return extracted
 
 
+def _extract_listing_mileage(raw: Any) -> list[dict[str, Any]]:
+    """Convert explicit mileage values from VIN-matched sale listings into timeline entries."""
+    offer_list = _find_named_value(raw, ("offerList",))
+    if not isinstance(offer_list, list):
+        return []
+    readings: list[dict[str, Any]] = []
+    for offer in offer_list:
+        if not isinstance(offer, dict):
+            continue
+        distance = next((offer.get(key) for key in ("Distance", "distance", "mileage", "Mileage") if offer.get(key) not in (None, "")), None)
+        if distance is None:
+            continue
+        item: dict[str, Any] = {"mileage": distance, "source": "Историческое объявление"}
+        for date_key in ("Credate", "CreateDate", "Date", "date"):
+            if offer.get(date_key) not in (None, ""):
+                item["date"] = offer[date_key]
+                break
+        for url_key in ("Url", "url"):
+            if offer.get(url_key):
+                item["url"] = offer[url_key]
+                break
+        for source_key in ("SourceName", "Source", "source"):
+            if offer.get(source_key):
+                item["listing_source"] = offer[source_key]
+                break
+        readings.append(item)
+    return readings
+
+
 def normalize_apipoint_report(
     payload: dict[str, Any],
     *,
@@ -401,6 +430,25 @@ def normalize_apipoint_report(
     sections: dict[str, Any] = {}
     for section_name, aliases in APIPOINT_SECTION_KEYS.items():
         raw = _find_named_value(payload, aliases)
+        if section_name == "mileage":
+            offers_for_mileage = _find_named_value(payload, ("offerbyvin",))
+            listing_readings = _extract_listing_mileage(offers_for_mileage)
+            if listing_readings:
+                mileage_data = _section_data("mileage", raw) if raw is not None else None
+                if isinstance(mileage_data, list):
+                    mileage_data = mileage_data + listing_readings
+                elif mileage_data is None:
+                    mileage_data = listing_readings
+                else:
+                    mileage_data = [mileage_data] + listing_readings
+                sections[section_name] = ReportSection(
+                    status="found",
+                    message="История пробега собрана из записей и исторических объявлений",
+                    source="ApiPoint",
+                    checked_at=datetime.now(timezone.utc),
+                    data=mileage_data,
+                ).model_dump(mode="json")
+                continue
         if section_name == "ads":
             autonumber_raw = _find_named_value(payload, ("autonumber",))
             offers_raw = _find_named_value(payload, ("offerbyvin",))
