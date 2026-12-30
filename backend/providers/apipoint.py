@@ -9,6 +9,7 @@ import os
 import re
 from typing import Any
 from urllib.error import HTTPError, URLError
+from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
 from .base import ProviderNotConfigured, ProviderError, VehicleReportProvider
@@ -141,6 +142,43 @@ class ApiPointProvider(VehicleReportProvider):
         response = self._call({"sources": "fullapi", "vin": report_vin})
         source = self._source_result(response, "fullapi")
         result = source.get("result")
+
+        # ApiPoint's fullapi call may return an asynchronous task envelope.
+        # Once the task is ready, its "url" points to the completed JSON payload.
+        result_url = result.get("url") if isinstance(result, dict) else None
+        if isinstance(result_url, str) and result_url.strip():
+            parsed_url = urlparse(result_url.strip())
+            if (
+                parsed_url.scheme != "https"
+                or parsed_url.hostname != "apipoint.ru"
+                or parsed_url.path != "/trk/dt/api.ashx"
+                or parsed_url.username
+                or parsed_url.password
+            ):
+                raise ProviderError("ApiPoint вернул недопустимую ссылку на результат fullapi")
+            result_request = Request(
+                result_url.strip(),
+                headers={"Accept": "application/json"},
+                method="GET",
+            )
+            try:
+                with urlopen(result_request, timeout=self.timeout) as result_response:
+                    result_raw = result_response.read().decode("utf-8")
+            except HTTPError as error:
+                raise ProviderError(f"ApiPoint не смог отдать готовый fullapi отчёт (HTTP {error.code})") from error
+            except (URLError, TimeoutError, OSError) as error:
+                raise ProviderError("Не удалось получить готовый fullapi отчёт ApiPoint") from error
+            try:
+                completed = json.loads(result_raw)
+            except json.JSONDecodeError as error:
+                raise ProviderError("ApiPoint вернул некорректный JSON готового fullapi отчёта") from error
+            if not isinstance(completed, dict):
+                raise ProviderError("ApiPoint вернул неожиданный формат готового fullapi отчёта")
+            completed_result = completed.get("result")
+            if isinstance(completed_result, dict) and isinstance(completed_result.get("vininfo"), dict):
+                source = {"error": False, "result": completed_result}
+                result = completed_result
+
         if not isinstance(result, dict) or not isinstance(result.get("vininfo"), dict):
             raise ProviderError("ApiPoint не вернул содержательные данные fullapi")
         if result.get("status") in (0, 1, 2, "0", "1", "2"):
