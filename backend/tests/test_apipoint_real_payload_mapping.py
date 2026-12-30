@@ -1,0 +1,49 @@
+import unittest
+
+try:
+    from backend.report import normalize_apipoint_report
+except ImportError:
+    from report import normalize_apipoint_report
+
+
+class ApiPointRealPayloadMappingTests(unittest.TestCase):
+    def setUp(self):
+        self.payload = {
+            "vininfo": {
+                "reghistory": {
+                    "ownerShipPeriod": [{"from": "15.04.2008", "to": "19.10.2012"}],
+                    "marka": "MITSUBISHI",
+                    "markaModel": "МИЦУБИСИ ЛАНСЕР 2.0",
+                    "year": "2007",
+                },
+                "dtp": {"accident": [{"type": "Столкновение"}], "hasDtp": True},
+                "restrict": {"records": [], "hasRestrict": False},
+                "search": {"records": [], "isSearch": False},
+                "zalogreestr": "В реестре залогов запись с VIN не найдена.",
+                "osago": "Компания: РЕСО-Гарантия",
+                "eaisto": [{"num": "068411042301598", "date": 1683331200}],
+            },
+            "gibdd": [{"gosnomer": "К558ЕР97"}],
+        }
+
+    def test_maps_actual_apipoint_keys_and_confirmed_negative_results(self):
+        report = normalize_apipoint_report(self.payload, vin="JMBSTCY4A8U004663")
+        sections = report["sections"]
+
+        self.assertEqual(sections["owners"]["status"], "found")
+        self.assertEqual(sections["accidents"]["status"], "found")
+        self.assertEqual(sections["restrictions"]["status"], "not_found")
+        self.assertEqual(sections["wanted"]["status"], "not_found")
+        self.assertEqual(sections["pledge"]["status"], "not_found")
+        self.assertEqual(sections["technical_inspections"]["status"], "found")
+        self.assertEqual(sections["insurance"]["status"], "found")
+        self.assertEqual(sections["owners"]["data"][0]["from"], "15.04.2008")
+
+    def test_empty_search_result_is_not_reported_as_unconnected(self):
+        payload = {"vininfo": {"search": {"records": [], "isSearch": False}}}
+        section = normalize_apipoint_report(payload)["sections"]["wanted"]
+        self.assertEqual(section["status"], "not_found")
+
+
+if __name__ == "__main__":
+    unittest.main()
