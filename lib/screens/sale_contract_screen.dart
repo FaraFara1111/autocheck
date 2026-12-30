@@ -94,6 +94,10 @@ class _SaleContractScreenState extends State<SaleContractScreen> {
     final model = _vehicleValue('model');
     final year = _vehicleValue('year');
     final category = _vehicleValue('category');
+    final color = _vehicleValue('color');
+    final bodyNumber = _vehicleValue('body_number');
+    final pts = _vehicleValue('pts');
+    final mileage = _vehicleValue('mileage');
     final vehicleName = [make, model].where((v) => v.isNotEmpty).join(' ');
     final carName = vehicleName.isEmpty ? '____________________________' : vehicleName;
 
@@ -169,9 +173,9 @@ class _SaleContractScreenState extends State<SaleContractScreen> {
             line('VIN', value: widget.vin, height: 18),
             line('Государственный регистрационный знак', value: widget.plate, height: 18),
             line('Категория / тип', value: category, height: 18),
-            line('Номер кузова / шасси (если имеется)', height: 18),
-            line('Цвет', height: 18),
-            line('ПТС / ЭПТС, СТС (серия, номер)', height: 18),
+            line('Номер кузова / шасси (если имеется)', value: bodyNumber, height: 18),
+            line('Цвет', value: color, height: 18),
+            line('ПТС / ЭПТС, СТС (серия, номер)', value: pts, height: 18),
             line('Документ, подтверждающий право собственности продавца', height: 18),
             sectionTitle('3. ЦЕНА И ПОРЯДОК РАСЧЁТОВ'),
             paragraph('Цена транспортного средства составляет:'),
@@ -231,7 +235,7 @@ class _SaleContractScreenState extends State<SaleContractScreen> {
             line('Количество комплектов ключей', height: 24),
             line('Дополнительно передано', height: 24),
             sectionTitle('Состояние автомобиля на момент передачи'),
-            paragraph('Показания одометра: __________________ км. Уровень топлива: __________________.'),
+            paragraph('Показания одометра: ${mileage.isEmpty ? '__________________' : mileage} км. Уровень топлива: __________________.'),
             paragraph('Замечания Покупателя к состоянию автомобиля / отсутствие замечаний:'),
             line('', height: 32),
             line('', height: 32),
@@ -288,6 +292,10 @@ class _SaleContractScreenState extends State<SaleContractScreen> {
                   _vehicleRow('VIN', widget.vin),
                   _vehicleRow('Госномер', widget.plate),
                   _vehicleRow('Категория', _vehicleValue('category')),
+                  _vehicleRow('Цвет', _vehicleValue('color')),
+                  _vehicleRow('Номер кузова', _vehicleValue('body_number')),
+                  _vehicleRow('ПТС / ЭПТС', _vehicleValue('pts')),
+                  _vehicleRow('Пробег, км', _vehicleValue('mileage')),
                 ],
               ),
             ),
