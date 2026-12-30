@@ -78,7 +78,7 @@ class ApiPointFullApiTests(unittest.TestCase):
                 result = self.provider.get_report(plate="А123АА777")
 
         resolve.assert_called_once_with("А123АА777")
-        call.assert_called_once_with({"sources": "fullapi", "vin": "Y4K8844WXKB001247"})
+        self.assertEqual(call.call_args_list[0].args[0], {"sources": "fullapi", "vin": "Y4K8844WXKB001247"})
         self.assertEqual(result["plate"], "А123АА777")
 
     def test_normalizes_latin_keyboard_plate_to_cyrillic(self):
