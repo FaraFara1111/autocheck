@@ -22,6 +22,7 @@ class ApiPointRealPayloadMappingTests(unittest.TestCase):
                 "zalogreestr": "В реестре залогов запись с VIN не найдена.",
                 "osago": "Компания: РЕСО-Гарантия",
                 "eaisto": [{"num": "068411042301598", "date": 1683331200}],
+                "autonumber": [{"source": "avito.ru", "images": [{"url": "https://apipoint.ru/trk/an/image/ResizeImg?id=test"}]}],
             },
             "gibdd": [{"gosnomer": "К558ЕР97"}],
         }
@@ -37,6 +38,8 @@ class ApiPointRealPayloadMappingTests(unittest.TestCase):
         self.assertEqual(sections["pledge"]["status"], "not_found")
         self.assertEqual(sections["technical_inspections"]["status"], "found")
         self.assertEqual(sections["insurance"]["status"], "found")
+        self.assertEqual(sections["ads"]["status"], "found")
+        self.assertEqual(sections["ads"]["data"][0]["source"], "avito.ru")
         self.assertEqual(sections["owners"]["data"][0]["from"], "15.04.2008")
 
     def test_empty_search_result_is_not_reported_as_unconnected(self):
