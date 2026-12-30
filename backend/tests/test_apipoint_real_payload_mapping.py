@@ -92,6 +92,9 @@ class ApiPointRealPayloadMappingTests(unittest.TestCase):
         self.assertEqual(sections["ads"]["status"], "found")
         self.assertEqual(sections["ads"]["data"][0]["Distance"], 190000)
         self.assertEqual(sections["ads"]["data"][0]["Url"], "https://example.test/car")
+        listing_reading = next(item for item in sections["mileage"]["data"] if item.get("source") == "Историческое объявление")
+        self.assertEqual(listing_reading["mileage"], 190000)
+        self.assertEqual(listing_reading["date"], "2020-05-01")
 
     def test_empty_search_result_is_not_reported_as_unconnected(self):
         payload = {"vininfo": {"search": {"records": [], "isSearch": False}}}
