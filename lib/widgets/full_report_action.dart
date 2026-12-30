@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../services/auth_api.dart';
 import '../services/report_pdf.dart';
+import '../screens/sale_contract_screen.dart';
 
 class FullReportAction extends StatefulWidget {
   final String vin;
@@ -119,6 +120,29 @@ class _FullReportActionState extends State<FullReportAction> {
     }
     return value.toString();
   }
+  String _findMileage(dynamic value) {
+    const keys = {'probeg', 'mileage', 'odometer', 'mileage_km', 'run'};
+    if (value is Map) {
+      for (final entry in value.entries) {
+        final key = entry.key.toString().toLowerCase();
+        if (keys.contains(key) && entry.value != null) {
+          final text = entry.value.toString().trim();
+          if (text.isNotEmpty && text != '0') return text;
+        }
+      }
+      for (final nested in value.values) {
+        final found = _findMileage(nested);
+        if (found.isNotEmpty) return found;
+      }
+    } else if (value is List) {
+      for (final nested in value) {
+        final found = _findMileage(nested);
+        if (found.isNotEmpty) return found;
+      }
+    }
+    return '';
+  }
+
   Future<void> _showReport(Map<String, dynamic> result) async {
     final report = result['report'] is Map
         ? Map<String, dynamic>.from(result['report'] as Map)
@@ -238,6 +262,35 @@ class _FullReportActionState extends State<FullReportAction> {
                       ),
                     );
                   }),
+                const SizedBox(height: 12),
+                ElevatedButton.icon(
+                  onPressed: () {
+                    Navigator.pop(dialogContext);
+                    final contractVehicle = <String, dynamic>{
+                      ...vehicle,
+                      'make': vehicle['make'] ?? '',
+                      'model': vehicle['model'] ?? '',
+                      'year': vehicle['year'] ?? '',
+                      'category': vehicle['category'] ?? '',
+                      'color': vehicle['color'] ?? '',
+                      'body_number': vehicle['body_number'] ?? vehicle['frame'] ?? '',
+                      'pts': vehicle['pts'] ?? '',
+                      'mileage': _findMileage(sections),
+                    };
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => SaleContractScreen(
+                          vehicle: contractVehicle,
+                          plate: widget.plate,
+                          vin: widget.vin,
+                        ),
+                      ),
+                    );
+                  },
+                  icon: const Icon(Icons.description),
+                  label: const Text('Составить договор купли-продажи'),
+                ),
                 const SizedBox(height: 8),
                 Text(
                   'Списано проверок: 1. Остаток: ${(result['wallet'] is Map ? (result['wallet'] as Map)['total_checks'] : null) ?? 'не получен'}',
