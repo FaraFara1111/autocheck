@@ -6,13 +6,13 @@ from unittest.mock import patch
 from backend.auth import register_account
 from backend.payment_orders import (
     AUTOCHECK_GROSS_MINOR,
-    ANTIPEREKUP_COST_MINOR,
+    APIPOINT_COST_MINOR,
     REPORT_PRICE_MINOR,
     create_payment_order,
     get_payment_order,
     settle_payment_order,
 )
-from backend.wallet import get_wallet_balance, get_wallet_ledger
+from backend.wallet import _connect, get_wallet_balance, get_wallet_ledger
 
 
 class PaymentOrderTests(unittest.TestCase):
@@ -57,9 +57,20 @@ class PaymentOrderTests(unittest.TestCase):
 
     def test_accounting_split_is_exact(self):
         self.assertEqual(REPORT_PRICE_MINOR, 18_000)
-        self.assertEqual(ANTIPEREKUP_COST_MINOR, 5_000)
-        self.assertEqual(AUTOCHECK_GROSS_MINOR, 13_000)
-        self.assertEqual(ANTIPEREKUP_COST_MINOR + AUTOCHECK_GROSS_MINOR, REPORT_PRICE_MINOR)
+        self.assertEqual(APIPOINT_COST_MINOR, 2_500)
+        self.assertEqual(AUTOCHECK_GROSS_MINOR, 15_500)
+        self.assertEqual(APIPOINT_COST_MINOR + AUTOCHECK_GROSS_MINOR, REPORT_PRICE_MINOR)
+
+    def test_settlement_records_apipoint_cost_separately(self):
+        order = create_payment_order(account_id=self.account["account_id"])
+        settle_payment_order(transaction_id=order["transaction_id"], operation_id="apipoint-cost-op")
+        with _connect() as db:
+            row = db.execute(
+                "SELECT provider, amount_minor FROM payment_provider_costs WHERE transaction_id = ?",
+                (order["transaction_id"],),
+            ).fetchone()
+        self.assertEqual(row["provider"], "apipoint")
+        self.assertEqual(row["amount_minor"], APIPOINT_COST_MINOR)
 
 
 if __name__ == "__main__":

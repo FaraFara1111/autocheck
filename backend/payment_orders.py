@@ -12,8 +12,8 @@ except ImportError:
     from wallet import _connect, initialize_wallet_storage
 
 REPORT_PRICE_MINOR = 18_000
-ANTIPEREKUP_COST_MINOR = 5_000
-AUTOCHECK_GROSS_MINOR = 13_000
+APIPOINT_COST_MINOR = 2_500
+AUTOCHECK_GROSS_MINOR = REPORT_PRICE_MINOR - APIPOINT_COST_MINOR
 
 
 def initialize_payment_storage() -> None:
@@ -39,6 +39,16 @@ def initialize_payment_storage() -> None:
                 gross_minor INTEGER NOT NULL,
                 antiperekup_cost_minor INTEGER NOT NULL,
                 autocheck_gross_minor INTEGER NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            """
+        )
+        db.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS payment_provider_costs (
+                transaction_id TEXT PRIMARY KEY REFERENCES payment_orders(transaction_id),
+                provider TEXT NOT NULL,
+                amount_minor INTEGER NOT NULL CHECK (amount_minor >= 0),
                 created_at TEXT NOT NULL
             );
             """
@@ -145,9 +155,14 @@ def settle_payment_order(*, transaction_id: str, operation_id: str) -> dict[str,
             """INSERT INTO payment_accounting
                (transaction_id, gross_minor, antiperekup_cost_minor,
                 autocheck_gross_minor, created_at)
-               VALUES (?, ?, ?, ?, ?)""",
-            (transaction_id, REPORT_PRICE_MINOR, ANTIPEREKUP_COST_MINOR,
-             AUTOCHECK_GROSS_MINOR, now),
+               VALUES (?, ?, 0, ?, ?)""",
+            (transaction_id, REPORT_PRICE_MINOR, AUTOCHECK_GROSS_MINOR, now),
+        )
+        db.execute(
+            """INSERT INTO payment_provider_costs
+               (transaction_id, provider, amount_minor, created_at)
+               VALUES (?, 'apipoint', ?, ?)""",
+            (transaction_id, APIPOINT_COST_MINOR, now),
         )
         balance = db.execute(
             "SELECT paid_checks FROM wallets WHERE account_id = ?",
