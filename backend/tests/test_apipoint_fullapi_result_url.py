@@ -2,8 +2,12 @@ import json
 import unittest
 from unittest.mock import patch
 
-from backend.providers.apipoint import ApiPointProvider
-from backend.providers.base import ProviderError
+try:
+    from backend.providers.apipoint import ApiPointProvider
+    from backend.providers.base import ProviderError
+except ImportError:
+    from providers.apipoint import ApiPointProvider
+    from providers.base import ProviderError
 
 
 VIN = "JMBSTCY4A8U004663"
