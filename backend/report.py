@@ -401,6 +401,33 @@ def normalize_apipoint_report(
     sections: dict[str, Any] = {}
     for section_name, aliases in APIPOINT_SECTION_KEYS.items():
         raw = _find_named_value(payload, aliases)
+        if section_name == "ads":
+            autonumber_raw = _find_named_value(payload, ("autonumber",))
+            offers_raw = _find_named_value(payload, ("offerbyvin",))
+            combined_ads: list[Any] = []
+            if isinstance(autonumber_raw, list):
+                combined_ads.extend(autonumber_raw)
+            elif autonumber_raw is not None:
+                autonumber_data = _section_data("ads", autonumber_raw)
+                if isinstance(autonumber_data, list):
+                    combined_ads.extend(autonumber_data)
+            if offers_raw is not None:
+                offer_list = _find_named_value(offers_raw, ("offerList",))
+                if isinstance(offer_list, list):
+                    combined_ads.extend(offer_list)
+                else:
+                    offers_data = _section_data("ads", offers_raw)
+                    if isinstance(offers_data, list):
+                        combined_ads.extend(offers_data)
+            if combined_ads:
+                sections[section_name] = ReportSection(
+                    status="found",
+                    message="Найдены объявления из истории источников по VIN",
+                    source="ApiPoint",
+                    checked_at=datetime.now(timezone.utc),
+                    data=combined_ads,
+                ).model_dump(mode="json")
+                continue
         if raw is None and section_name == "mileage":
             eaisto_raw = _find_named_value(payload, APIPOINT_SECTION_KEYS["technical_inspections"])
             eaisto_readings = _extract_eaisto_mileage(eaisto_raw)
