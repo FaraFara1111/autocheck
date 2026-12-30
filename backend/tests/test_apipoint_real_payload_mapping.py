@@ -21,8 +21,10 @@ class ApiPointRealPayloadMappingTests(unittest.TestCase):
                 "search": {"records": [], "isSearch": False},
                 "zalogreestr": "В реестре залогов запись с VIN не найдена.",
                 "osago": "Компания: РЕСО-Гарантия",
+                "decoding": {"Марка": "MITSUBISHI", "Модель": "Lancer"},
                 "eaisto": [{"num": "068411042301598", "date": 1683331200}],
                 "autonumber": [{"source": "avito.ru", "images": [{"url": "https://apipoint.ru/trk/an/image/ResizeImg?id=test"}]}],
+                "offer": [{"source": "drom.ru"}],
             },
             "gibdd": [{"gosnomer": "К558ЕР97"}],
         }
@@ -40,6 +42,10 @@ class ApiPointRealPayloadMappingTests(unittest.TestCase):
         self.assertEqual(sections["insurance"]["status"], "found")
         self.assertEqual(sections["ads"]["status"], "found")
         self.assertEqual(sections["ads"]["data"][0]["source"], "avito.ru")
+        self.assertEqual(sections["gibdd_status"]["status"], "found")
+        self.assertEqual(sections["gibdd_status"]["data"][0]["gosnomer"], "К558ЕР97")
+        self.assertEqual(sections["ads"]["data"][-1]["source"], "drom.ru")
+        self.assertEqual(sections["vin_decode"]["data"]["Марка"], "MITSUBISHI")
         self.assertEqual(sections["owners"]["data"][0]["from"], "15.04.2008")
 
     def test_empty_search_result_is_not_reported_as_unconnected(self):
