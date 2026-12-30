@@ -84,11 +84,12 @@ APIPOINT_SECTION_KEYS = {
     "technical_inspections": ("technical_inspections", "servicemaintenance", "eaisto", "eaistobyvinorgosnum", "inspection", "inspections"),
     "insurance": ("insurance", "osago"),
     "taxi": ("taxi", "taxiusage"),
-    "ads": ("ads", "avito", "autoru", "saleads", "announcements", "autonumber"),
+    "ads": ("ads", "avito", "autoru", "saleads", "announcements", "autonumber", "offer"),
     "customs": ("customs",),
     "utilization": ("utilization",),
     "fines": ("fines", "shtraf"),
-    "gibdd_status": ("gai",),
+    "gibdd_status": ("gai", "gibdd"),
+    "vin_decode": ("decoding",),
 }
 
 
