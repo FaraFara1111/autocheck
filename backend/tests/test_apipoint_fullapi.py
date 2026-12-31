@@ -53,6 +53,57 @@ class ApiPointFullApiTests(unittest.TestCase):
         self.assertEqual(result["report"]["fullapi"]["result"]["status"], 4)
         self.assertEqual(result["vin"], "Y4K8844WXKB001247")
 
+    def test_reportjson_creates_once_polls_and_fetches_result(self):
+        responses = [
+            {
+                "status": 200,
+                "price": "50.00",
+                "result": {"reportjson": {"Error": False, "Task": {"ID": 987654, "Status": 0}}},
+            },
+            {
+                "status": 200,
+                "price": "0.00",
+                "result": {"reportjson": {"Error": False, "Task": {"ID": 987654, "Status": 0, "Percent": 50}}},
+            },
+            {
+                "status": 200,
+                "price": "0.00",
+                "result": {"reportjson": {"Error": False, "Task": {"ID": 987654, "Status": 1, "Percent": 100}}},
+            },
+            {
+                "status": 200,
+                "price": "0.00",
+                "result": {"reportjson": {"result": {"vehicle": {"vin": "XTA211440B4970117"}, "fines": []}}},
+            },
+        ]
+        with patch.object(self.provider, "_call", side_effect=responses) as call:
+            with patch("backend.providers.apipoint.time.sleep") as sleep:
+                result = self.provider.get_reportjson(vin="XTA211440B4970117")
+
+        self.assertEqual(call.call_args_list[0].args[0], {
+            "sources": "reportjson", "vin": "XTA211440B4970117", "mode": "create",
+        })
+        self.assertEqual(call.call_args_list[1].args[0], {
+            "sources": "reportjson", "mode": "check", "id": 987654,
+        })
+        self.assertEqual(call.call_args_list[2].args[0], {
+            "sources": "reportjson", "mode": "check", "id": 987654,
+        })
+        self.assertEqual(call.call_args_list[3].args[0], {
+            "sources": "reportjson", "mode": "result", "id": 987654,
+        })
+        self.assertEqual(call.call_count, 4)
+        self.assertEqual(sleep.call_count, 2)
+        self.assertEqual(result["price"], "50.00")
+        self.assertEqual(result["task_id"], 987654)
+        self.assertEqual(result["report"]["vehicle"]["vin"], "XTA211440B4970117")
+
+    def test_reportjson_rejects_invalid_vin_before_paid_call(self):
+        with patch.object(self.provider, "_call") as call:
+            with self.assertRaises(ValueError):
+                self.provider.get_reportjson(vin="INVALID")
+        call.assert_not_called()
+
     def test_rejects_fullapi_response_without_vininfo(self):
         response = {
             "status": 200,
