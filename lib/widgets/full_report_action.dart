@@ -115,7 +115,7 @@ class _FullReportActionState extends State<FullReportAction> {
       final rows = <String>[];
       for (final entry in value.entries) {
         final key = entry.key.toString();
-        if (const {'requestTime', 'requestDate', 'hostname', 'registerToken', 'start', 'end', 'Task', 'StartRequest', 'CompleteRequest', 'RequestParams', 'num', 'mask', 'error', 'status'}.contains(key)) continue;
+        if (const {'requestTime', 'requestDate', 'hostname', 'registerToken', 'start', 'end', 'Task', 'StartRequest', 'CompleteRequest', 'RequestParams', 'mask', 'error', 'status'}.contains(key)) continue;
         final formatted = _formatData(entry.value);
         if (formatted.isNotEmpty) rows.add('${_fieldLabel(key)}: $formatted');
       }
