@@ -92,7 +92,7 @@ class _FullReportActionState extends State<FullReportAction> {
       'Country': 'Страна ввоза', 'CountryShort': 'Код страны',
       'ReleaseDate': 'Дата выпуска', 'MarkaModel': 'Марка и модель',
       'BodyNumber': 'Номер кузова',
-      'marka': 'Марка', 'markaModel': 'Марка и модель',
+      'markaModel': 'Марка и модель',
       'engineVolume': 'Объём двигателя', 'enginePower': 'Мощность двигателя',
       'engineType': 'Тип двигателя', 'gearType': 'Привод',
       'transmission': 'Коробка передач', 'ownerShipPeriod': 'Периоды владения',
