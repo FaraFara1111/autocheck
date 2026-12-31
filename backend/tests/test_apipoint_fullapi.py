@@ -93,7 +93,7 @@ class ApiPointFullApiTests(unittest.TestCase):
             "sources": "reportjson", "mode": "result", "id": 987654,
         })
         self.assertEqual(call.call_count, 4)
-        self.assertEqual(sleep.call_count, 2)
+        self.assertEqual(sleep.call_count, 1)
         self.assertEqual(result["price"], "50.00")
         self.assertEqual(result["task_id"], 987654)
         self.assertEqual(result["report"]["vehicle"]["vin"], "XTA211440B4970117")
