@@ -169,15 +169,29 @@ class ApiPointProvider(VehicleReportProvider):
             # Fine lookup is optional; a provider-side mismatch must not break the report.
             return None, 0.0
 
-    def get_reportjson(self, *, vin: str) -> dict[str, Any]:
-        """Run one paid reportjson task, poll it, and return the native JSON result.
+    def get_reportjson(
+        self,
+        *,
+        vin: str | None = None,
+        plate: str | None = None,
+    ) -> dict[str, Any]:
+        """Run one paid reportjson task by VIN or Russian plate.
 
-        Only the create request starts the paid report. Never retry create automatically:
-        if its response is lost, the caller must reconcile the ApiPoint account manually.
+        When only a plate is supplied, resolve its VIN first. The paid reportjson
+        create request is not sent unless VIN resolution succeeds. Never retry
+        create automatically: if its response is lost, reconcile the ApiPoint
+        account manually before attempting another paid request.
         """
         normalized_vin = (vin or "").strip().upper()
-        if not VIN_PATTERN.fullmatch(normalized_vin):
+        normalized_plate = self._normalize_plate(plate)
+        if normalized_vin and not VIN_PATTERN.fullmatch(normalized_vin):
             raise ValueError("Некорректный VIN")
+        if not normalized_vin and not PLATE_PATTERN.fullmatch(normalized_plate):
+            raise ValueError("Укажите корректный VIN или российский госномер")
+
+        # This lookup happens before reportjson create. If it fails, no paid
+        # reportjson task is started and the caller can safely return an error.
+        report_vin = normalized_vin or self._resolve_vin(normalized_plate)
 
         created = self._call({
             "sources": "reportjson",
@@ -218,7 +232,8 @@ class ApiPointProvider(VehicleReportProvider):
                     raise ProviderError("ApiPoint не вернул JSON-данные готового reportjson")
                 return {
                     "provider": self.name,
-                    "vin": normalized_vin,
+                    "vin": report_vin,
+                    "plate": normalized_plate or None,
                     "task_id": int(task_id),
                     "price": created.get("price"),
                     "report": result_data,
