@@ -992,7 +992,13 @@ class FullReportOnlyScreen extends StatelessWidget {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          FullReportAction(vin: vin, plate: plate),
+          FullReportAction(
+            vin: vin,
+            plate: plate,
+            onInsufficientBalance: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const AccountScreen()),
+            ),
+          ),
         ],
       ),
     );
@@ -1370,7 +1376,13 @@ class ReportScreen extends StatelessWidget {
 
           const SizedBox(height: 20),
 
-          FullReportAction(vin: vin, plate: plate),
+          FullReportAction(
+            vin: vin,
+            plate: plate,
+            onInsufficientBalance: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const AccountScreen()),
+            ),
+          ),
           const SizedBox(height: 12),
 
           Card(
