@@ -2,8 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
-import '../services/vehicle_store.dart';
-import '../main.dart';
+import '../widgets/full_report_action.dart';
 
 class ShortReportScreen extends StatelessWidget {
   final String vin;
@@ -83,9 +82,14 @@ class ShortReportScreen extends StatelessWidget {
           FilledButton.icon(
             onPressed: () => Navigator.of(context).push(
               MaterialPageRoute(
-                builder: (_) => FullReportOnlyScreen(
-                  vin: resolvedVin,
-                  plate: resolvedPlate,
+                builder: (_) => Scaffold(
+                  appBar: AppBar(title: const Text('Полный отчёт AutoCheck')),
+                  body: ListView(
+                    padding: const EdgeInsets.all(16),
+                    children: [
+                      FullReportAction(vin: resolvedVin, plate: resolvedPlate),
+                    ],
+                  ),
                 ),
               ),
             ),
