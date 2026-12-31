@@ -4,6 +4,13 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+class ShortCheckLimitException implements Exception {
+  final String message;
+  const ShortCheckLimitException(this.message);
+  @override
+  String toString() => message;
+}
+
 class AutoCheckApi {
   static const FlutterSecureStorage _storage = FlutterSecureStorage();
   static const String _tokenKey = 'autocheck_access_token';
@@ -48,9 +55,17 @@ class AutoCheckApi {
       }
 
       if (decoded is Map<String, dynamic>) {
-        final detail = decoded['detail'];
+        final detail = decoded['detail']?.toString() ?? '';
+        final normalizedDetail = detail.toLowerCase();
+        if (response.statusCode == 429 &&
+            normalizedDetail.contains('лимит') &&
+            normalizedDetail.contains('кратк')) {
+          throw ShortCheckLimitException(
+            detail.isEmpty ? 'Бесплатный лимит кратких проверок на сегодня исчерпан.' : detail,
+          );
+        }
         throw Exception(
-          detail?.toString() ?? 'Ошибка сервера: ${response.statusCode}',
+          detail.isNotEmpty ? detail : 'Ошибка сервера: ${response.statusCode}',
         );
       }
 
