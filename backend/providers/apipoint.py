@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
@@ -167,6 +168,69 @@ class ApiPointProvider(VehicleReportProvider):
         except (ProviderError, ValueError, TypeError):
             # Fine lookup is optional; a provider-side mismatch must not break the report.
             return None, 0.0
+
+    def get_reportjson(self, *, vin: str) -> dict[str, Any]:
+        """Run one paid reportjson task, poll it, and return the native JSON result.
+
+        Only the create request starts the paid report. Never retry create automatically:
+        if its response is lost, the caller must reconcile the ApiPoint account manually.
+        """
+        normalized_vin = (vin or "").strip().upper()
+        if not VIN_PATTERN.fullmatch(normalized_vin):
+            raise ValueError("Некорректный VIN")
+
+        created = self._call({
+            "sources": "reportjson",
+            "vin": normalized_vin,
+            "mode": "create",
+        })
+        create_source = self._source_result(created, "reportjson")
+        task = create_source.get("Task")
+        task_id = task.get("ID") if isinstance(task, dict) else None
+        if not isinstance(task_id, (int, str)) or not str(task_id).isdigit():
+            raise ProviderError("ApiPoint не вернул ID задачи reportjson")
+
+        deadline = time.monotonic() + 300
+        last_status: Any = None
+        while time.monotonic() < deadline:
+            checked = self._call({
+                "sources": "reportjson",
+                "mode": "check",
+                "id": int(task_id),
+            })
+            check_source = self._source_result(checked, "reportjson")
+            checked_task = check_source.get("Task")
+            if not isinstance(checked_task, dict):
+                raise ProviderError("ApiPoint вернул некорректный статус задачи reportjson")
+            last_status = checked_task.get("Status")
+            if last_status in (1, "1"):
+                result_response = self._call({
+                    "sources": "reportjson",
+                    "mode": "result",
+                    "id": int(task_id),
+                })
+                result_source = self._source_result(result_response, "reportjson")
+                result_data = result_source.get("result")
+                if result_data is None:
+                    # Some API responses return the report fields beside Task.
+                    result_data = result_source
+                if not isinstance(result_data, (dict, list)):
+                    raise ProviderError("ApiPoint не вернул JSON-данные готового reportjson")
+                return {
+                    "provider": self.name,
+                    "vin": normalized_vin,
+                    "task_id": int(task_id),
+                    "price": created.get("price"),
+                    "report": result_data,
+                    "task": checked_task,
+                }
+            if last_status in (2, "2", -1, "-1"):
+                raise ProviderError("ApiPoint сообщил об ошибке генерации reportjson")
+            time.sleep(10)
+
+        raise ProviderError(
+            f"ApiPoint не завершил reportjson за 5 минут (последний статус: {last_status})"
+        )
 
     def get_report(self, *, vin: str | None = None, plate: str | None = None) -> dict[str, Any]:
         """Fetch ApiPoint's documented fullapi aggregate JSON report (25 RUB)."""
