@@ -431,6 +431,20 @@ def normalize_apipoint_report(
     for section_name, aliases in APIPOINT_SECTION_KEYS.items():
         raw = _find_named_value(payload, aliases)
         if section_name == "mileage":
+            # EAISTO is a distinct source nested under technical_inspections.
+            # Check it before generic mileage aliases, because recursive lookup
+            # for "probeg" can otherwise mislabel an EAISTO field.
+            eaisto_raw = _find_named_value(payload, APIPOINT_SECTION_KEYS["technical_inspections"])
+            eaisto_readings = _extract_eaisto_mileage(eaisto_raw)
+            if eaisto_readings:
+                sections[section_name] = ReportSection(
+                    status="found",
+                    message="Показания одометра найдены в данных техосмотра ЕАИСТО",
+                    source="ApiPoint / ЕАИСТО",
+                    checked_at=datetime.now(timezone.utc),
+                    data=eaisto_readings,
+                ).model_dump(mode="json")
+                continue
             offers_for_mileage = _find_named_value(payload, ("offerbyvin",))
             listing_readings = _extract_listing_mileage(offers_for_mileage)
             if listing_readings:
