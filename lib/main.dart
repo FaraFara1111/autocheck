@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'services/auth_api.dart';
+import 'services/autocheck_api.dart';
+import 'screens/short_report_screen.dart';
 import 'screens/sale_contract_screen.dart';
 import 'screens/vehicle_history_screen.dart';
 import 'screens/inspection_checklist_screen.dart';
@@ -624,12 +626,33 @@ class _HomeScreenState extends State<HomeScreen> {
       return;
     }
 
-    await Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (_) => FullReportOnlyScreen(vin: vin, plate: plate),
-      ),
-    );
+    setState(() => _isChecking = true);
+    try {
+      final result = await AutoCheckApi.checkCar(
+        vin: vin.isEmpty ? null : vin,
+        plate: plate.isEmpty ? null : plate,
+      );
+      await VehicleStore.saveCheck(vin: vin, plate: plate, result: result);
+      if (!mounted) return;
+      await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => ShortReportScreen(
+            vin: vin,
+            plate: plate,
+            result: result,
+          ),
+        ),
+      );
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Краткая проверка не выполнена: $error')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isChecking = false);
+    }
   }
 
   void _openPackages() {
@@ -779,7 +802,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   icon: _isChecking
                       ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
                       : const Icon(Icons.search),
-                  label: Text(_isChecking ? 'Открываем...' : 'Продолжить к полному отчёту', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                  label: Text(_isChecking ? 'Открываем...' : 'Выполнить краткую проверку', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
                   style: FilledButton.styleFrom(
                     backgroundColor: const Color(0xFF3478F6),
                     foregroundColor: Colors.white,
