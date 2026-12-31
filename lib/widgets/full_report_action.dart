@@ -7,11 +7,13 @@ import '../screens/sale_contract_screen.dart';
 class FullReportAction extends StatefulWidget {
   final String vin;
   final String plate;
+  final VoidCallback? onInsufficientBalance;
 
   const FullReportAction({
     super.key,
     required this.vin,
     required this.plate,
+    this.onInsufficientBalance,
   });
 
   @override
@@ -396,6 +398,15 @@ class _FullReportActionState extends State<FullReportAction> {
       );
       if (!mounted) return;
       await _showReport(result);
+    } on AuthException catch (error) {
+      if (!mounted) return;
+      if (error.statusCode == 402 && widget.onInsufficientBalance != null) {
+        widget.onInsufficientBalance!();
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Не удалось получить полный отчёт: $error')),
+        );
+      }
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
