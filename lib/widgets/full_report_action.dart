@@ -20,9 +20,25 @@ class FullReportAction extends StatefulWidget {
 
 class _FullReportActionState extends State<FullReportAction> {
   bool _loading = false;
+  bool _pdfLoading = false;
 
   String _sectionLabel(String key) {
     const labels = {
+      'owners': '👥 История регистрации и владельцы',
+      'accidents': '🚨 ДТП',
+      'restrictions': '⚖️ Ограничения и розыск',
+      'pledge': '🔐 Залоги',
+      'leasing': '📑 Лизинг',
+      'wanted': '🔎 Розыск',
+      'customs': '🛃 Таможенное оформление',
+      'utilization': '♻️ Утилизационный сбор',
+      'fines': '🚔 Штрафы',
+      'gibdd_status': '🚗 Проверка ГИБДД',
+      'mileage': '🛣️ История пробега',
+      'technical_inspections': '🔧 Техосмотры',
+      'insurance': '🛡️ Страхование',
+      'taxi': '🚕 Использование в такси',
+      'ads': '📸 История объявлений',
       'owners': 'История регистрации и владельцы',
       'accidents': 'ДТП',
       'restrictions': 'Ограничения и розыск',
@@ -80,6 +96,9 @@ class _FullReportActionState extends State<FullReportAction> {
       'DateStart': 'Начало владения', 'DateEnd': 'Окончание владения',
       'City': 'Город', 'Type': 'Тип записи', 'Description': 'Описание',
       'Number': 'Номер записи', 'vin': 'VIN', 'frame': 'Номер кузова',
+      'num': 'Номер записи', 'marka': 'Марка', 'model': 'Модель', 'year': 'Год выпуска',
+      'Distance': 'Пробег, км', 'distance': 'Пробег, км', 'Url': 'Ссылка на объявление',
+      'SourceName': 'Источник объявления', 'source': 'Источник объявления',
       'hasDtp': 'Есть сведения о ДТП', 'accident': 'Происшествия',
       'hasRestrict': 'Есть ограничения', 'records': 'Записи',
       'zalog': 'Есть залог',
@@ -109,7 +128,7 @@ class _FullReportActionState extends State<FullReportAction> {
       final rows = <String>[];
       for (final entry in value.entries) {
         final key = entry.key.toString();
-        if (const {'requestTime', 'requestDate', 'hostname', 'registerToken', 'start', 'end', 'Task', 'StartRequest', 'CompleteRequest', 'RequestParams'}.contains(key)) continue;
+        if (const {'requestTime', 'requestDate', 'hostname', 'registerToken', 'start', 'end', 'Task', 'StartRequest', 'CompleteRequest', 'RequestParams', 'num', 'mask', 'error', 'status'}.contains(key)) continue;
         final formatted = _formatData(entry.value);
         if (formatted.isNotEmpty) rows.add('${_fieldLabel(key)}: $formatted');
       }
@@ -141,6 +160,25 @@ class _FullReportActionState extends State<FullReportAction> {
       }
     }
     return '';
+  }
+
+  List<String> _imageUrls(dynamic value) {
+    final urls = <String>{};
+    void visit(dynamic node) {
+      if (node is Map) {
+        for (final entry in node.entries) {
+          final key = entry.key.toString().toLowerCase();
+          final candidate = entry.value?.toString() ?? '';
+          if ((key == 'url' || key == 'imageurl' || key == 'image_url') &&
+              candidate.startsWith('https://')) urls.add(candidate);
+          visit(entry.value);
+        }
+      } else if (node is List) {
+        for (final item in node) { visit(item); }
+      }
+    }
+    visit(value);
+    return urls.take(12).toList();
   }
 
   Future<void> _showReport(Map<String, dynamic> result) async {
@@ -248,6 +286,14 @@ class _FullReportActionState extends State<FullReportAction> {
                               style: const TextStyle(color: Colors.white70, fontSize: 12),
                             ),
                           ),
+                          if (entry.key == 'ads') ..._imageUrls(data).map((url) => Padding(
+                            padding: const EdgeInsets.only(top: 8),
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(10),
+                              child: Image.network(url, height: 150, fit: BoxFit.cover,
+                                errorBuilder: (_, __, ___) => const SizedBox.shrink()),
+                            ),
+                          )),
                           if (data != null) ...[
                             const SizedBox(height: 8),
                             Align(
@@ -302,7 +348,8 @@ class _FullReportActionState extends State<FullReportAction> {
         ),
         actions: [
           TextButton.icon(
-            onPressed: () async {
+            onPressed: _pdfLoading ? null : () async {
+              setState(() => _pdfLoading = true);
               try {
                 await ReportPdfService.share(
                   plate: widget.plate,
@@ -315,10 +362,14 @@ class _FullReportActionState extends State<FullReportAction> {
                     SnackBar(content: Text('Не удалось сформировать PDF: $error')),
                   );
                 }
+              } finally {
+                if (mounted) setState(() => _pdfLoading = false);
               }
             },
-            icon: const Icon(Icons.picture_as_pdf_outlined),
-            label: const Text('Сохранить PDF'),
+            icon: _pdfLoading
+                ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                : const Icon(Icons.picture_as_pdf_outlined),
+            label: Text(_pdfLoading ? 'Формируем PDF…' : 'Сохранить PDF'),
           ),
           TextButton(
             onPressed: () => Navigator.pop(dialogContext),
@@ -379,7 +430,7 @@ class _FullReportActionState extends State<FullReportAction> {
             ),
             const SizedBox(height: 12),
             const Text(
-              'Стоимость для пользователя — 180 ₽. Получение отчёта сейчас доступно при наличии одной проверки на балансе. Онлайн-оплата ещё не подключена.',
+              'Стоимость полного отчёта — 180 ₽. Для получения отчёта нужна одна проверка на балансе.',
               textAlign: TextAlign.center,
               style: TextStyle(color: Colors.white54, fontSize: 12),
             ),
