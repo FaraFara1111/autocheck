@@ -195,7 +195,7 @@ class ApiPointProvider(VehicleReportProvider):
 
         created = self._call({
             "sources": "reportjson",
-            "vin": normalized_vin,
+            "vin": report_vin,
             "mode": "create",
         })
         create_source = self._source_result(created, "reportjson")
