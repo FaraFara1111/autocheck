@@ -44,7 +44,7 @@ class ApiPointRealPayloadMappingTests(unittest.TestCase):
         self.assertEqual(sections["ads"]["data"][0]["source"], "avito.ru")
         self.assertEqual(sections["gibdd_status"]["status"], "found")
         self.assertEqual(sections["gibdd_status"]["data"][0]["gosnomer"], "К558ЕР97")
-        self.assertEqual(sections["ads"]["data"][-1]["source"], "drom.ru")
+        self.assertEqual(len(sections["ads"]["data"]), 1)
         self.assertEqual(sections["vin_decode"]["data"]["Марка"], "MITSUBISHI")
         self.assertEqual(sections["owners"]["data"][0]["from"], "15.04.2008")
 
