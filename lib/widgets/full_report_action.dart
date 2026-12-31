@@ -41,21 +41,6 @@ class _FullReportActionState extends State<FullReportAction> {
       'insurance': '🛡️ Страхование',
       'taxi': '🚕 Использование в такси',
       'ads': '📸 История объявлений',
-      'owners': 'История регистрации и владельцы',
-      'accidents': 'ДТП',
-      'restrictions': 'Ограничения и розыск',
-      'pledge': 'Залоги',
-      'leasing': 'Лизинг',
-      'wanted': 'Розыск',
-      'customs': 'Таможенное оформление',
-      'utilization': 'Утилизационный сбор',
-      'fines': 'Штрафы',
-      'gibdd_status': 'Проверка ГИБДД',
-      'mileage': 'История пробега',
-      'technical_inspections': 'Техосмотры',
-      'insurance': 'Страхование',
-      'taxi': 'Использование в такси',
-      'ads': 'История объявлений',
     };
     return labels[key] ?? key;
   }
