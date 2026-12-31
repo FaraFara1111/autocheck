@@ -77,7 +77,7 @@ class ApiPointFullApiTests(unittest.TestCase):
             },
         ]
         with patch.object(self.provider, "_call", side_effect=responses) as call:
-            with patch("backend.providers.apipoint.time.sleep") as sleep:
+            with patch("time.sleep") as sleep:
                 result = self.provider.get_reportjson(vin="XTA211440B4970117")
 
         self.assertEqual(call.call_args_list[0].args[0], {
