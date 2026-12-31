@@ -165,7 +165,7 @@ class ReportPdfService {
     await Printing.sharePdf(
       bytes: response.bodyBytes,
       filename: 'AutoCheck_Antiperekup_report.pdf',
-    );
+    ).timeout(const Duration(seconds: 60));
   }
 
   static Future<void> share({
@@ -181,8 +181,11 @@ class ReportPdfService {
       return;
     }
 
-    final regular = await PdfGoogleFonts.notoSansRegular();
-    final bold = await PdfGoogleFonts.notoSansBold();
+    // Remote font downloads must not leave the UI waiting indefinitely.
+    final regular = await PdfGoogleFonts.notoSansRegular()
+        .timeout(const Duration(seconds: 20));
+    final bold = await PdfGoogleFonts.notoSansBold()
+        .timeout(const Duration(seconds: 20));
     final report = result['report'] is Map ? result['report'] as Map : {};
     final vehicle = report['vehicle'] is Map ? report['vehicle'] as Map : {};
     final sections = report['sections'] is Map ? report['sections'] as Map : {};
@@ -266,6 +269,10 @@ class ReportPdfService {
       ],
     ));
 
-    await Printing.sharePdf(bytes: await pdf.save(), filename: 'AutoCheck_full_report.pdf');
+    final bytes = await pdf.save().timeout(const Duration(seconds: 30));
+    await Printing.sharePdf(
+      bytes: bytes,
+      filename: 'AutoCheck_full_report.pdf',
+    ).timeout(const Duration(seconds: 60));
   }
 }

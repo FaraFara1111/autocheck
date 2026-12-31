@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../services/vehicle_store.dart';
+import '../services/auth_api.dart';
 
 class VehicleHistoryScreen extends StatefulWidget {
   final int initialTab;
@@ -15,12 +16,13 @@ class _VehicleHistoryScreenState extends State<VehicleHistoryScreen>
   late final TabController _tabs;
   List<Map<String, dynamic>> _history = [];
   List<Map<String, dynamic>> _favorites = [];
+  List<Map<String, dynamic>> _purchases = [];
   bool _loading = true;
 
   @override
   void initState() {
     super.initState();
-    _tabs = TabController(length: 2, vsync: this, initialIndex: widget.initialTab < 0 ? 0 : (widget.initialTab > 1 ? 1 : widget.initialTab));
+    _tabs = TabController(length: 3, vsync: this, initialIndex: widget.initialTab < 0 ? 0 : (widget.initialTab > 2 ? 2 : widget.initialTab));
     _load();
   }
 
@@ -33,10 +35,19 @@ class _VehicleHistoryScreenState extends State<VehicleHistoryScreen>
   Future<void> _load() async {
     final history = await VehicleStore.getHistory();
     final favorites = await VehicleStore.getFavorites();
+    List<Map<String, dynamic>> purchases = [];
+    try {
+      purchases = (await AuthApi.walletHistory())
+          .where((entry) => entry['entry_type'] == 'payment_purchase')
+          .toList();
+    } catch (_) {
+      // Local vehicle history remains available if account history cannot load.
+    }
     if (mounted) {
       setState(() {
         _history = history;
         _favorites = favorites;
+        _purchases = purchases;
         _loading = false;
       });
     }
@@ -46,7 +57,12 @@ class _VehicleHistoryScreenState extends State<VehicleHistoryScreen>
     final result = item['result'] is Map ? item['result'] as Map : {};
     final report = result['report'] is Map ? result['report'] as Map : {};
     final vehicle = report['vehicle'] is Map ? report['vehicle'] as Map : {};
-    final name = [vehicle['make'], vehicle['model']]
+    final shortData = result['data'] is Map ? result['data'] as Map : {};
+    final decoded = shortData['decoding'] is Map ? shortData['decoding'] as Map : {};
+    final name = [
+      vehicle['make'] ?? vehicle['marka'] ?? decoded['Марка'],
+      vehicle['model'] ?? decoded['Модель'],
+    ]
         .where((value) => value != null && value.toString().trim().isNotEmpty)
         .join(' ');
     return name.isEmpty ? 'Автомобиль' : name;
@@ -76,6 +92,7 @@ class _VehicleHistoryScreenState extends State<VehicleHistoryScreen>
           tabs: const [
             Tab(text: 'История'),
             Tab(text: 'Избранное'),
+            Tab(text: 'Покупки'),
           ],
         ),
         actions: [
@@ -93,8 +110,53 @@ class _VehicleHistoryScreenState extends State<VehicleHistoryScreen>
               children: [
                 _buildList(_history, isFavoriteList: false),
                 _buildList(_favorites, isFavoriteList: true),
+                _buildPurchases(),
               ],
             ),
+    );
+  }
+
+  Widget _buildPurchases() {
+    if (_purchases.isEmpty) {
+      return const Center(
+        child: Padding(
+          padding: EdgeInsets.all(28),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.receipt_long, size: 58, color: Colors.white38),
+              SizedBox(height: 12),
+              Text('Покупок пока нет'),
+              SizedBox(height: 6),
+              Text(
+                'Подтверждённые покупки полных отчётов появятся здесь.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Colors.white60),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    return ListView.separated(
+      padding: const EdgeInsets.all(14),
+      itemCount: _purchases.length,
+      separatorBuilder: (_, __) => const SizedBox(height: 8),
+      itemBuilder: (context, index) {
+        final item = _purchases[index];
+        final date = DateTime.tryParse(item['created_at']?.toString() ?? '');
+        final dateText = date == null
+            ? ''
+            : '${date.day.toString().padLeft(2, '0')}.${date.month.toString().padLeft(2, '0')}.${date.year}';
+        return Card(
+          child: ListTile(
+            leading: const Icon(Icons.receipt_long, color: Colors.greenAccent),
+            title: Text(item['description']?.toString() ?? 'Покупка отчёта'),
+            subtitle: Text(dateText),
+            trailing: const Text('Оплачено', style: TextStyle(color: Colors.greenAccent)),
+          ),
+        );
+      },
     );
   }
 

@@ -57,8 +57,8 @@ class PaymentOrderTests(unittest.TestCase):
 
     def test_accounting_split_is_exact(self):
         self.assertEqual(REPORT_PRICE_MINOR, 18_000)
-        self.assertEqual(APIPOINT_COST_MINOR, 2_500)
-        self.assertEqual(AUTOCHECK_GROSS_MINOR, 15_500)
+        self.assertEqual(APIPOINT_COST_MINOR, 4_000)
+        self.assertEqual(AUTOCHECK_GROSS_MINOR, 14_000)
         self.assertEqual(APIPOINT_COST_MINOR + AUTOCHECK_GROSS_MINOR, REPORT_PRICE_MINOR)
 
     def test_settlement_records_apipoint_cost_separately(self):

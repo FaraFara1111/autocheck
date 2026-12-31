@@ -12,7 +12,7 @@ except ImportError:
     from wallet import _connect, initialize_wallet_storage
 
 REPORT_PRICE_MINOR = 18_000
-APIPOINT_COST_MINOR = 2_500
+APIPOINT_COST_MINOR = 4_000
 AUTOCHECK_GROSS_MINOR = REPORT_PRICE_MINOR - APIPOINT_COST_MINOR
 
 
