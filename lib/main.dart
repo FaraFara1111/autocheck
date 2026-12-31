@@ -641,6 +641,9 @@ class _HomeScreenState extends State<HomeScreen> {
             vin: vin,
             plate: plate,
             result: result,
+            onInsufficientBalance: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const AccountScreen()),
+            ),
           ),
         ),
       );
