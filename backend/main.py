@@ -354,6 +354,41 @@ def wallet_history(account=Depends(current_account)):
     return {"items": get_wallet_ledger(account_id=account["account_id"])}
 
 
+@app.post("/admin/apipoint/reportjson-test")
+def apipoint_reportjson_test(http_request: Request, admin=Depends(require_admin)):
+    """Run the single approved reportjson diagnostic for the supplied test VIN."""
+    # One request per client IP per 24 hours. This is process-local, like the
+    # existing rate limiter; keep this endpoint admin-only and do not retry create.
+    enforce_rate_limit(
+        http_request,
+        action="apipoint_reportjson_test",
+        limit=1,
+        window_seconds=86400,
+    )
+    try:
+        provider = get_full_report_provider()
+        if provider is None or getattr(provider, "name", "") != "apipoint":
+            raise ProviderNotConfigured("ApiPoint не настроен как источник полного отчёта")
+        result = provider.get_reportjson(vin="XTA211440B4970117")
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    except ProviderError as error:
+        raise HTTPException(status_code=502, detail=str(error)) from error
+    except Exception as error:
+        logger.exception("ApiPoint reportjson diagnostic failed")
+        raise HTTPException(status_code=502, detail="Не удалось выполнить диагностику reportjson") from error
+
+    return {
+        "status": "completed",
+        "provider": result.get("provider"),
+        "vin": result.get("vin"),
+        "task_id": result.get("task_id"),
+        "provider_price_rub": result.get("price"),
+        "task": result.get("task"),
+        "report": result.get("report"),
+    }
+
+
 @app.get("/admin/overview")
 def admin_overview(admin=Depends(require_admin)):
     return get_admin_overview()
