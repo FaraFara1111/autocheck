@@ -85,7 +85,7 @@ class _FullReportActionState extends State<FullReportAction> {
       'Number': 'Номер записи', 'vin': 'VIN', 'frame': 'Номер кузова',
       'num': 'Номер записи', 'marka': 'Марка', 'model': 'Модель', 'year': 'Год выпуска',
       'Distance': 'Пробег, км', 'distance': 'Пробег, км', 'Url': 'Ссылка на объявление',
-      'SourceName': 'Источник объявления', 'source': 'Источник объявления',
+      'source': 'Источник объявления',
       'hasDtp': 'Есть сведения о ДТП', 'accident': 'Происшествия',
       'hasRestrict': 'Есть ограничения', 'records': 'Записи',
       'zalog': 'Есть залог',
