@@ -647,67 +647,35 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ),
       );
+    } on ShortCheckLimitException {
+      if (!mounted) return;
+      // Do not show a dead-end snackbar or require another free check.
+      // Open the paid full-report action directly with the entered vehicle identifiers.
+      await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => Scaffold(
+            appBar: AppBar(title: const Text('Полный отчёт AutoCheck')),
+            body: ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                FullReportAction(
+                  vin: vin,
+                  plate: plate,
+                  onInsufficientBalance: () => Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const AccountScreen()),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
     } catch (error) {
       if (!mounted) return;
-      final message = error.toString();
-      final normalized = message.toLowerCase();
-      final freeLimitReached =
-          normalized.contains('лимит бесплатных кратких проверок') ||
-          (normalized.contains('лимит') &&
-              normalized.contains('кратк') &&
-              normalized.contains('сегодня'));
-
-      if (freeLimitReached) {
-        final openFullReport = await showDialog<bool>(
-          context: context,
-          builder: (dialogContext) => AlertDialog(
-            title: const Text('Бесплатный лимит исчерпан'),
-            content: const Text(
-              'Бесплатные краткие проверки на сегодня закончились. '
-              'Вы можете оформить платный полный отчёт за 180 ₽ — '
-              'для него используется отдельный платный сценарий.',
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(dialogContext, false),
-                child: const Text('Не сейчас'),
-              ),
-              FilledButton.icon(
-                onPressed: () => Navigator.pop(dialogContext, true),
-                icon: const Icon(Icons.description_outlined),
-                label: const Text('Полный отчёт за 180 ₽'),
-              ),
-            ],
-          ),
-        );
-
-        if (openFullReport == true && mounted) {
-          await Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder: (_) => Scaffold(
-                appBar: AppBar(title: const Text('Полный отчёт AutoCheck')),
-                body: ListView(
-                  padding: const EdgeInsets.all(16),
-                  children: [
-                    FullReportAction(
-                      vin: vin,
-                      plate: plate,
-                      onInsufficientBalance: () => Navigator.of(context).push(
-                        MaterialPageRoute(builder: (_) => const AccountScreen()),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          );
-        }
-      } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Краткая проверка не выполнена: $error')),
-        );
-      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Краткая проверка не выполнена: $error')),
+      );
     } finally {
       if (mounted) setState(() => _isChecking = false);
     }
