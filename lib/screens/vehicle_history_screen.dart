@@ -57,7 +57,12 @@ class _VehicleHistoryScreenState extends State<VehicleHistoryScreen>
     final result = item['result'] is Map ? item['result'] as Map : {};
     final report = result['report'] is Map ? result['report'] as Map : {};
     final vehicle = report['vehicle'] is Map ? report['vehicle'] as Map : {};
-    final name = [vehicle['make'], vehicle['model']]
+    final shortData = result['data'] is Map ? result['data'] as Map : {};
+    final decoded = shortData['decoding'] is Map ? shortData['decoding'] as Map : {};
+    final name = [
+      vehicle['make'] ?? vehicle['marka'] ?? decoded['Марка'],
+      vehicle['model'] ?? decoded['Модель'],
+    ]
         .where((value) => value != null && value.toString().trim().isNotEmpty)
         .join(' ');
     return name.isEmpty ? 'Автомобиль' : name;
