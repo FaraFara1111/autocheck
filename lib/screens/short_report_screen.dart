@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:flutter/material.dart';
 
 import '../widgets/full_report_action.dart';
@@ -8,27 +6,46 @@ class ShortReportScreen extends StatelessWidget {
   final String vin;
   final String plate;
   final Map<String, dynamic> result;
+  final VoidCallback? onInsufficientBalance;
 
   const ShortReportScreen({
     super.key,
     required this.vin,
     required this.plate,
     required this.result,
+    this.onInsufficientBalance,
   });
 
-  String _pretty(dynamic value) {
-    if (value == null) return 'Источник не вернул подробные данные.';
-    if (value is String) return value;
-    try {
-      return const JsonEncoder.withIndent('  ').convert(value);
-    } catch (_) {
-      return value.toString();
+  String _value(Map data, List<String> keys, {String fallback = '—'}) {
+    for (final key in keys) {
+      final value = data[key];
+      if (value != null && value.toString().trim().isNotEmpty) return value.toString().trim();
     }
+    return fallback;
+  }
+
+  Widget _specRow(String label, String value) {
+    if (value == '—') return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 7),
+      child: Row(children: [
+        Expanded(child: Text(label, style: const TextStyle(color: Colors.white60))),
+        const SizedBox(width: 12),
+        Expanded(child: Text(value, textAlign: TextAlign.end, style: const TextStyle(fontWeight: FontWeight.w600))),
+      ]),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final data = result['data'];
+    final data = result['data'] is Map ? Map<String, dynamic>.from(result['data'] as Map) : <String, dynamic>{};
+    final make = _value(data, ['Marka', 'marka', 'make', 'brand']);
+    final model = _value(data, ['Model', 'model']);
+    final year = _value(data, ['Year', 'year']);
+    final color = _value(data, ['Color', 'color']);
+    final volume = _value(data, ['Volume', 'volume']);
+    final power = _value(data, ['HorsePower', 'horsePower', 'power']);
+    final imageUrl = _value(data, ['Image', 'image']);
     final resolvedVin = result['vin']?.toString() ?? vin;
     final resolvedPlate = result['plate']?.toString() ?? plate;
 
@@ -70,13 +87,24 @@ class ShortReportScreen extends StatelessWidget {
           ),
           const SizedBox(height: 12),
           Card(
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: SelectableText(
-                _pretty(data),
-                style: const TextStyle(fontSize: 12, height: 1.45),
-              ),
-            ),
+            clipBehavior: Clip.antiAlias,
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              if (imageUrl.startsWith('https://'))
+                SizedBox(height: 170, child: Image.network(imageUrl, fit: BoxFit.cover,
+                  errorBuilder: (_, __, ___) => const SizedBox(height: 90, child: Center(child: Icon(Icons.directions_car, size: 56)))) )
+              else
+                const SizedBox(height: 90, child: Center(child: Icon(Icons.directions_car, size: 56, color: Colors.blue))),
+              Padding(padding: const EdgeInsets.all(16), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text([make, model].where((v) => v != '—').join(' ').isEmpty ? 'Автомобиль' : [make, model].where((v) => v != '—').join(' '), style: const TextStyle(fontSize: 21, fontWeight: FontWeight.bold)),
+                const Divider(height: 24),
+                _specRow('Год выпуска', year),
+                _specRow('Цвет', color),
+                _specRow('Объём двигателя', volume == '—' ? '—' : '$volume см³'),
+                _specRow('Мощность', power == '—' ? '—' : '$power л.с.'),
+                _specRow('VIN', resolvedVin),
+                _specRow('Госномер', resolvedPlate),
+              ])),
+            ]),
           ),
           const SizedBox(height: 16),
           FilledButton.icon(
@@ -87,7 +115,11 @@ class ShortReportScreen extends StatelessWidget {
                   body: ListView(
                     padding: const EdgeInsets.all(16),
                     children: [
-                      FullReportAction(vin: resolvedVin, plate: resolvedPlate),
+                      FullReportAction(
+                        vin: resolvedVin,
+                        plate: resolvedPlate,
+                        onInsufficientBalance: onInsufficientBalance,
+                      ),
                     ],
                   ),
                 ),
