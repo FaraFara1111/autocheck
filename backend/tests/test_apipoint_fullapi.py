@@ -104,6 +104,58 @@ class ApiPointFullApiTests(unittest.TestCase):
                 self.provider.get_reportjson(vin="INVALID")
         call.assert_not_called()
 
+    def test_reportjson_resolves_plate_before_paid_create(self):
+        responses = [
+            {
+                "status": 200,
+                "price": "50.00",
+                "result": {"reportjson": {"Error": False, "Task": {"ID": 123456, "Status": 0}}},
+            },
+            {
+                "status": 200,
+                "result": {"reportjson": {"Error": False, "Task": {"ID": 123456, "Status": 1}}},
+            },
+            {
+                "status": 200,
+                "result": {"reportjson": {"result": {"vehicle": {"vin": "Y4K8844WXKB001247"}}}},
+            },
+        ]
+        with patch.object(self.provider, "_resolve_vin", return_value="Y4K8844WXKB001247") as resolve:
+            with patch.object(self.provider, "_call", side_effect=responses) as call:
+                result = self.provider.get_reportjson(plate="A123AA777")
+
+        resolve.assert_called_once_with("А123АА777")
+        self.assertEqual(call.call_args_list[0].args[0], {
+            "sources": "reportjson",
+            "vin": "Y4K8844WXKB001247",
+            "mode": "create",
+        })
+        self.assertEqual(call.call_count, 3)
+        self.assertEqual(result["vin"], "Y4K8844WXKB001247")
+        self.assertEqual(result["plate"], "А123АА777")
+
+    def test_reportjson_does_not_start_paid_task_when_plate_resolution_fails(self):
+        with patch.object(
+            self.provider,
+            "_resolve_vin",
+            side_effect=ProviderError("ApiPoint не смог определить VIN по госномеру"),
+        ) as resolve:
+            with patch.object(self.provider, "_call") as call:
+                with self.assertRaises(ProviderError):
+                    self.provider.get_reportjson(plate="А123АА777")
+
+        resolve.assert_called_once_with("А123АА777")
+        call.assert_not_called()
+
+    def test_reportjson_rejects_invalid_plate_before_any_provider_call(self):
+        with patch.object(self.provider, "_resolve_vin") as resolve:
+            with patch.object(self.provider, "_call") as call:
+                with self.assertRaises(ValueError):
+                    self.provider.get_reportjson(plate="NOTAPLATE")
+
+        resolve.assert_not_called()
+        call.assert_not_called()
+
     def test_rejects_fullapi_response_without_vininfo(self):
         response = {
             "status": 200,
