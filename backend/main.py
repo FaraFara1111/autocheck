@@ -669,7 +669,12 @@ def check_car_full(
         provider = get_full_report_provider()
         if provider is None:
             raise ProviderNotConfigured("Источник полного отчёта не настроен")
-        provider_result = provider.get_report(vin=car.vin, plate=car.plate)
+        if getattr(provider, "name", "") == "apipoint":
+            # The customer-facing ApiPoint full report must use reportjson (50 RUB),
+            # not the legacy fullapi aggregate (25 RUB).
+            provider_result = provider.get_reportjson(vin=car.vin, plate=car.plate)
+        else:
+            provider_result = provider.get_report(vin=car.vin, plate=car.plate)
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
     except ProviderError as error:
