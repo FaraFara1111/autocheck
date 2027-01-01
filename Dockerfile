@@ -9,7 +9,9 @@ RUN flutter --version
 COPY pubspec.yaml pubspec.lock ./
 RUN flutter pub get
 COPY . .
-RUN flutter build web --release
+# Do not register a service worker: Safari must fetch the current checkout code
+# instead of reusing a previously cached Flutter web application.
+RUN flutter build web --release --pwa-strategy=none
 
 # Run the existing FastAPI API and serve the built web client.
 FROM python:3.12-slim AS runtime
