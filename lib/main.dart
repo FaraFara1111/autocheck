@@ -370,16 +370,12 @@ class _AccountScreenState extends State<AccountScreen> {
           uri.path != '/assistant.htm') {
         throw const FormatException('Сервер вернул недопустимую ссылку оплаты');
       }
-      final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      // Flutter Web in iOS Safari can report a successful external launch
+      // while the browser blocks the new tab because checkout creation is async.
+      // Target the current tab on web; native platforms keep their default handler.
+      final opened = await launchUrl(uri, webOnlyWindowName: '_self');
       if (!opened) {
-        throw Exception('Не удалось открыть страницу оплаты');
-      }
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Страница оплаты открыта. После оплаты обновите баланс.'),
-          ),
-        );
+        throw Exception('Браузер не смог открыть страницу оплаты. Попробуйте ещё раз.');
       }
     } catch (error) {
       if (mounted) {

@@ -18,27 +18,21 @@ VIN = "Y4K8844WXKB001247"
 class FakeApiPoint:
     name = "apipoint"
 
-    def get_report(self, *, vin=None, plate=None):
+    def get_reportjson(self, *, vin=None, plate=None):
         return {
             "provider": "apipoint",
             "vin": vin or VIN,
             "plate": plate,
-            "price": "25.00",
+            "price": "50.00",
             "report": {
-                "fullapi": {
-                    "error": False,
-                    "result": {
-                        "status": 4,
-                        "vininfo": {
-                            "reghistory": {
-                                "marka": "FORD",
-                                "markaModel": "FORD FOCUS",
-                                "vehicle_releaseyear": "2018",
-                            },
-                            "dtp": {"hasDtp": False},
-                        },
+                "vininfo": {
+                    "reghistory": {
+                        "marka": "FORD",
+                        "markaModel": "FORD FOCUS",
+                        "vehicle_releaseyear": "2018",
                     },
-                }
+                    "dtp": {"hasDtp": False},
+                },
             },
         }
 
@@ -69,13 +63,13 @@ class ApiPointFullReportRouteTests(unittest.TestCase):
         self.assertEqual(body["provider"], "apipoint")
         self.assertEqual(body["report"]["vehicle"]["make"], "FORD")
         self.assertEqual(body["report"]["vehicle"]["model"], "FOCUS")
-        self.assertEqual(body["provider_price_rub"], "25.00")
+        self.assertEqual(body["provider_price_rub"], "50.00")
         self.assertIsNone(body["provider_pdf_url"])
         consume.assert_called_once()
 
     def test_invalid_provider_payload_is_not_charged(self):
         provider = FakeApiPoint()
-        provider.get_report = lambda **kwargs: {
+        provider.get_reportjson = lambda **kwargs: {
             "provider": "apipoint",
             "vin": VIN,
             "report": None,
@@ -93,7 +87,7 @@ class ApiPointFullReportRouteTests(unittest.TestCase):
 
     def test_provider_error_is_not_charged(self):
         provider = FakeApiPoint()
-        provider.get_report = lambda **kwargs: (_ for _ in ()).throw(
+        provider.get_reportjson = lambda **kwargs: (_ for _ in ()).throw(
             ProviderError("ApiPoint недоступен")
         )
         with (
